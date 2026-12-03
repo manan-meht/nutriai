@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import type { GuidanceActionResult, GuidanceOp, GuidanceResponse, GuidanceSubject } from "./guidance-types";
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_MOBILE_API_URL!;
 
@@ -256,6 +257,44 @@ export interface AdultsContactDetails {
   meals: MealLog[];
 }
 
+// The coach view — shown only to an account that already owns a gym
+// workspace (see lib/dashboard-route.ts). Same endpoints and shapes the web
+// Coach OS Nutrition page reads, via mobile-api's /gym routes.
+export interface GymWorkspaceResponse {
+  workspace: { id: string; name: string; extraCapacity: number };
+  entitlement: {
+    status: string;
+    trialStartAt: string | null;
+    trialEndAt: string | null;
+    trialDaysRemaining: number | null;
+    isReadOnly: boolean;
+    isBillingWhitelisted: boolean;
+  };
+}
+
+export interface GymClient extends FoodBalanceProfileFields {
+  id: string;
+  workspaceId: string;
+  fullName: string;
+  whatsappNumber: string;
+  age?: number;
+  gender?: "male" | "female" | "other";
+  weightKg?: number;
+  heightCm?: number;
+  bmi?: number;
+  mealCount: number;
+  lastMealAt?: string;
+  macroSummary?: { today: MacroWindowSummary; week: MacroWindowSummary };
+  /** Meal count for a true rolling 7-day window ending today — see
+   * AdultsContact.last7DaysMealCount's identical doc. */
+  last7DaysMealCount?: number;
+  goals: Goal[];
+  trackedBiomarkers: string[];
+  /** Set once a client has been removed (soft-deleted) — only present on
+   * rows returned by getRemovedGymClients, never on getGymClients. */
+  deletedAt?: string;
+}
+
 export interface WorkoutLog {
   id: string;
   loggedAt: string;
@@ -280,6 +319,13 @@ export interface BiomarkerLog {
   notes?: string;
 }
 
+export interface GymClientDetails {
+  client: GymClient;
+  meals: MealLog[];
+  workouts: WorkoutLog[];
+  biomarkers: BiomarkerLog[];
+}
+
 // Temporary Access Codes — mirrors the web app's AccessCodeCard/
 // generateAccessCodeAction family (see @nutriai/end-user-core's otp.ts
 // and src/app/(adults)/adults/dashboard/actions.ts on the web side). The
@@ -293,7 +339,8 @@ export interface AccessCodeResult {
 
 // Mirrors the main web app's InviteSummary (src/lib/invites/types.ts) —
 // what's needed to show a "Send invite via WhatsApp" action after adding a
-// family member (see apps/mobile-api's GET /adults/contacts/:id/invite).
+// family member or client (see apps/mobile-api's GET
+// /adults/contacts/:id/invite and /gym/clients/:id/invite).
 export interface InviteSummary {
   token: string;
   link: string;
@@ -409,10 +456,61 @@ export interface FoodPreferenceSelections {
   avoidsPork?: boolean;
 }
 
+// ---- Nutrition Guidance ----
+// The wire types live in ./guidance-types (dependency-free, so jest can
+// test the helpers built on them). mobile-api forwards these routes to the
+// web app's src/app/api/mobile/guidance, see its lib/guidance-proxy.ts.
+
+function guidancePath(subject: GuidanceSubject): string {
+  return subject.kind === "gym"
+    ? `/gym/clients/${encodeURIComponent(subject.id)}/guidance`
+    : `/adults/contacts/${encodeURIComponent(subject.id)}/guidance`;
+}
+
 // ---- API calls ----
 
 export const api = {
-  // Side-effect-free — unlike getAdultsWorkspace below,
+  /** Guidance's state for one person. null on 404: Guidance isn't
+   * available for this person, or not to this viewer, and the app shows
+   * nothing Guidance-related. Other failures throw. */
+  getGuidance: async (subject: GuidanceSubject, opts: { timeoutMs?: number } = {}): Promise<GuidanceResponse | null> => {
+    // The person screens load this alongside the contact itself, so a slow
+    // upstream (mobile-api forwards to the web app) mustn't hold the whole
+    // screen: past the timeout the request is aborted and this throws.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 10_000);
+    try {
+      return await apiRequest<GuidanceResponse>(guidancePath(subject), { method: "GET", signal: controller.signal });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
+  /** One Guidance action (propose, confirm, off, plan, skip, habit, …).
+   * Never throws: the server answers { ok: false, kind, message? } for
+   * anything it refused, and a request that got no usable answer comes back
+   * as kind "request_failed", with no message, for the caller's generic
+   * "try again". */
+  guidanceAction: async (subject: GuidanceSubject, op: GuidanceOp, body: Record<string, unknown> = {}): Promise<GuidanceActionResult> => {
+    try {
+      const result = await apiRequest<GuidanceActionResult>(`${guidancePath(subject)}/${op}`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      return result && typeof result === "object" && "ok" in result ? result : { ok: false, kind: "request_failed" };
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        return { ok: false, kind: "request_failed", message: "You've been signed out. Sign in again, then try once more." };
+      }
+      return { ok: false, kind: "request_failed" };
+    }
+  },
+
+
+  // Side-effect-free — unlike getAdultsWorkspace/getGymWorkspace below,
   // this never creates a workspace. Use this to decide which
   // dashboard(s) to route into after login (see apps/mobile-api's
   // /me/products route for why the get-or-create endpoints can't be used
@@ -448,6 +546,16 @@ export const api = {
   removeAdultsContact: (contactId: string) =>
     apiDelete<{ ok: boolean }>(`/adults/contacts/${contactId}`),
 
+  // get-or-create, like getAdultsWorkspace — only ever called from the gym
+  // screens, which an account reaches only once getMyProducts reports a
+  // gym workspace, so nothing here creates one for a Health-only account.
+  getGymWorkspace: () => apiFetch<GymWorkspaceResponse>("/gym/workspace"),
+  getGymClients: () => apiFetch<{ clients: GymClient[] }>("/gym/clients"),
+  getRemovedGymClients: () => apiFetch<{ clients: GymClient[] }>("/gym/clients/removed"),
+  getGymClientDetails: (clientId: string) =>
+    apiFetch<GymClientDetails>(`/gym/clients/${clientId}`),
+  removeGymClient: (clientId: string) =>
+    apiDelete<{ ok: boolean }>(`/gym/clients/${clientId}`),
 
   // Feature-flagged server-side — returns 404 with {error:"Not available"}
   // when NEXT_PUBLIC_FOOD_BALANCE_SCORE_V1 isn't set on mobile-api's
@@ -525,6 +633,13 @@ export const api = {
     formData.append("photo", { uri: imageUri, name: `avatar.${extension}`, type: mimeType } as any);
     return apiUpload<{ photoUrl: string }>(`/adults/contacts/${contactId}/avatar`, formData);
   },
+  // mobile-api answers POST with { clientId }, not { id } like the adults
+  // route — see addClient in apps/mobile-api/src/lib/gym.ts.
+  createGymClient: (body: unknown) =>
+    apiRequest<{ clientId: string }>("/gym/clients", { method: "POST", body: JSON.stringify(body) }),
+  getCoachClientInvite: (clientId: string) => apiFetch<InviteSummary>(`/gym/clients/${clientId}/invite`),
+  updateGymClient: (clientId: string, body: unknown) =>
+    apiRequest<{}>(`/gym/clients/${clientId}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   generateAdultsAccessCode: (contactId: string, ttlHours: 1 | 24 = 24) =>
     apiRequest<AccessCodeResult>(`/adults/contacts/${contactId}/access-code`, { method: "POST", body: JSON.stringify({ ttlHours }) }),

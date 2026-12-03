@@ -6,7 +6,7 @@ import { getCoachProfile } from "@/lib/club/coach-queries";
 import { CoachShell } from "@/components/coach/CoachShell";
 import { GymDashboardClient } from "@/components/gym/GymDashboardClient";
 import { getEntitlementSnapshot, requiresCardBeforeFirstTrial } from "@/lib/entitlements/entitlements";
-import { isBillingWhitelisted } from "@/lib/billing/feature-flags";
+import { isBillingWhitelisted, isBillingWhitelistLabelHidden } from "@/lib/billing/feature-flags";
 import { resolveRequestBillingMarket } from "@/lib/billing/request-market";
 import { getPrice, formatMinorUnits } from "@/lib/billing/pricing";
 import { syncCheckoutCompletion } from "@/app/actions/subscription-management";
@@ -108,6 +108,9 @@ export default async function CoachNutritionPage({
         })}
         autoOpenAddModal={justCheckedOut && entitlement.status === "trialing"}
         isBillingWhitelisted={isBillingWhitelisted(user.email)}
+        // Display-only, like the family dashboard's pill — billing exemption
+        // itself never depends on the hide-label list.
+        showTestAccountLabel={isBillingWhitelisted(user.email) && !isBillingWhitelistLabelHidden(user.email)}
       />
     </CoachShell>
   );

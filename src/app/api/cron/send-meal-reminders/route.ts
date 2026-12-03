@@ -32,6 +32,10 @@ import {
 } from "@/lib/notifications/family-meal";
 import { pruneDeadPushTokens } from "@/lib/notifications/push";
 import { analysisHasFoodContent } from "@/lib/ai/meal-content";
+import { GUIDANCE_ENABLED } from "@/lib/billing/feature-flags";
+import { loadReleaseState } from "@/lib/guidance/release";
+import { afterMealSaved } from "@/lib/nutrients/pipeline";
+import { formatBalanceLine, formatGuidanceReminder, loadWhatsAppGuidance, totalsToday } from "@/lib/guidance/whatsapp";
 
 // Deliberately not imported from @/lib/ai/food-analyzer — that module pulls
 // in the whole @google/generative-ai SDK at module scope (needed for real
@@ -77,7 +81,16 @@ function formatStaleMealLabel(mealType: MealTypeLabel): string {
 const REMINDER_TEMPLATE_FOCUS_FALLBACK =
   "Aim for a protein source and some vegetables or fruit in your meals today.";
 
-async function sendReminder(to: string, displayName: string, reminderTime: string, todaysFocusLine?: string): Promise<void> {
+/** `guidance` is set when Nutrition Guidance is on for this person: the
+ * reminder then says what's left for today instead of coaching, in the
+ * template's second slot or as the free-form message. */
+async function sendReminder(
+  to: string,
+  displayName: string,
+  reminderTime: string,
+  todaysFocusLine?: string,
+  guidance?: { balanceLine: string; freeForm: string }
+): Promise<void> {
   const templateName = process.env.WHATSAPP_REMINDER_TEMPLATE_NAME;
   if (templateName) {
     // The approved template (tistra_meal_reminder) has TWO body variables:
@@ -87,8 +100,10 @@ async function sendReminder(to: string, displayName: string, reminderTime: strin
     // configured here MUST accept exactly these two parameters.
     await sendTemplateMessage(to, templateName, process.env.WHATSAPP_REMINDER_TEMPLATE_LANGUAGE ?? "en", [
       displayName,
-      todaysFocusLine ?? REMINDER_TEMPLATE_FOCUS_FALLBACK,
+      guidance?.balanceLine ?? todaysFocusLine ?? REMINDER_TEMPLATE_FOCUS_FALLBACK,
     ]);
+  } else if (guidance) {
+    await sendTextMessage(to, guidance.freeForm);
   } else {
     const base = buildReminderMessage(displayName, reminderTime);
     await sendTextMessage(to, todaysFocusLine ? `${base}\n\n${todaysFocusLine}` : base);
@@ -401,6 +416,13 @@ async function runMealReminders(db: ReturnType<typeof createServiceClient>) {
   let sent = 0;
   let skipped = 0;
 
+  // Nutrition Guidance changes what a reminder says. With the flag off no
+  // contact costs an extra query. With it on, the gate is per person
+  // (before the clinical review only preview-whitelisted accounts' people
+  // can be in Guidance), so loadWhatsAppGuidance decides for each one; a
+  // reviewed policy, read once here, lets it skip the owner lookup.
+  const guidanceRelease = GUIDANCE_ENABLED ? await loadReleaseState(db) : null;
+
   for (const target of targets) {
     if (!target.whatsappNumber) continue;
 
@@ -425,8 +447,20 @@ async function runMealReminders(db: ReturnType<typeof createServiceClient>) {
         continue;
       }
 
+      // Guidance on: the reminder reports what's left, and Today's Focus,
+      // which is coaching, isn't built at all. Never throws: a failure
+      // falls back to the ordinary reminder.
+      const guidance = guidanceRelease
+        ? await loadWhatsAppGuidance(db, { contactId: target.id, contactType: target.contactType, now, release: guidanceRelease }).catch(
+            (err) => {
+              console.error("[reminders] guidance load failed:", target.contactType, target.id, err instanceof Error ? err.message : err);
+              return null;
+            }
+          )
+        : null;
+
       let todaysFocus: { line: string; recommendationId?: string } | undefined;
-      if (mealSlotForTime(reminderTime) === "breakfast") {
+      if (!guidance && mealSlotForTime(reminderTime) === "breakfast") {
         todaysFocus = await buildTodaysFocusLine(
           db,
           {
@@ -451,7 +485,13 @@ async function runMealReminders(db: ReturnType<typeof createServiceClient>) {
           gender: target.gender,
           normalizedWhatsappNumber: normalizePhone(target.whatsappNumber),
         });
-        await sendReminder(target.whatsappNumber, displayName, reminderTime, todaysFocus?.line);
+        const guidanceReminder = guidance
+          ? {
+              balanceLine: formatBalanceLine(totalsToday(guidance)),
+              freeForm: formatGuidanceReminder(displayName, mealSlotForTime(reminderTime), totalsToday(guidance)),
+            }
+          : undefined;
+        await sendReminder(target.whatsappNumber, displayName, reminderTime, todaysFocus?.line, guidanceReminder);
         if (todaysFocus?.recommendationId) await markTodaysFocusDelivery(db, todaysFocus.recommendationId, "sent");
         sent++;
       } catch (err) {
@@ -611,47 +651,87 @@ async function runResolveStaleClarifications(db: ReturnType<typeof createService
 
     const resolvedLabel = resolveStaleMealLabel(pending.meal_type, new Date(), timezone);
 
-    const { data: mealRow, error: mealError } = await db
-      .from("meal_logs")
-      .insert({
-        ...(isAdults ? { adults_contact_id: entityId } : { client_id: entityId }),
-        workspace_id: conv.workspace_id,
-        // whatsapp_conversations has NO trainer_id column, so the old
-        // `conv.trainer_id` here was always undefined and every meal this
-        // sweep committed landed with a null trainer_id. It comes from the
-        // contact/client, exactly as conversation-handler resolves it.
-        trainer_id: trainerId,
-        meal_type: resolvedLabel,
-        logged_at: new Date().toISOString(),
-        foods: pending.foods,
-        total_calories_min: pending.total_calories_min,
-        total_calories_max: pending.total_calories_max,
-        total_protein_min: pending.total_protein_min,
-        total_protein_max: pending.total_protein_max,
-        total_carbs_min: pending.total_carbs_min,
-        total_carbs_max: pending.total_carbs_max,
-        total_fat_min: pending.total_fat_min,
-        total_fat_max: pending.total_fat_max,
-        total_fiber_min: pending.total_fiber_min,
-        total_fiber_max: pending.total_fiber_max,
-        ai_summary: pending.summary,
-        image_url: pending.image_url ?? null,
-        source: "whatsapp",
-      })
-      .select("id")
-      .single();
+    const estimate = {
+      meal_type: resolvedLabel,
+      foods: pending.foods,
+      total_calories_min: pending.total_calories_min,
+      total_calories_max: pending.total_calories_max,
+      total_protein_min: pending.total_protein_min,
+      total_protein_max: pending.total_protein_max,
+      total_carbs_min: pending.total_carbs_min,
+      total_carbs_max: pending.total_carbs_max,
+      total_fat_min: pending.total_fat_min,
+      total_fat_max: pending.total_fat_max,
+      total_fiber_min: pending.total_fiber_min,
+      total_fiber_max: pending.total_fiber_max,
+      ai_summary: pending.summary,
+    };
 
-    if (mealError || !mealRow) {
-      console.error("[resolve-stale-clarifications] meal_logs insert failed:", conv.id, mealError?.message);
-      skipped++;
-      continue;
+    // A correction to an already-saved meal that paused on a question
+    // carries that meal's id (see savedMealIdOf in conversation-handler):
+    // its best guess replaces the saved row. Inserting it made a second
+    // meal next to the stale original. If that row is gone (deleted since),
+    // the meal is saved as a new one, as before.
+    let mealRow: { id: string } | null = null;
+    let updatedExisting = false;
+    if (typeof pending.savedMealId === "string") {
+      const { data: updated, error: updateError } = await db
+        .from("meal_logs")
+        .update(estimate)
+        .eq("id", pending.savedMealId)
+        .select("id")
+        .maybeSingle();
+      if (updateError) {
+        console.error("[resolve-stale-clarifications] meal_logs update failed:", conv.id, updateError.message);
+        skipped++;
+        continue;
+      }
+      mealRow = updated ?? null;
+      updatedExisting = !!mealRow;
     }
+
+    if (!mealRow) {
+      const { data: inserted, error: mealError } = await db
+        .from("meal_logs")
+        .insert({
+          ...(isAdults ? { adults_contact_id: entityId } : { client_id: entityId }),
+          workspace_id: conv.workspace_id,
+          // whatsapp_conversations has NO trainer_id column, so the old
+          // `conv.trainer_id` here was always undefined and every meal this
+          // sweep committed landed with a null trainer_id. It comes from the
+          // contact/client, exactly as conversation-handler resolves it.
+          trainer_id: trainerId,
+          logged_at: new Date().toISOString(),
+          ...estimate,
+          image_url: pending.image_url ?? null,
+          source: "whatsapp",
+        })
+        .select("id")
+        .single();
+
+      if (mealError || !inserted) {
+        console.error("[resolve-stale-clarifications] meal_logs insert failed:", conv.id, mealError?.message);
+        skipped++;
+        continue;
+      }
+      mealRow = inserted;
+    }
+
+    // Vitamins and minerals, behind GUIDANCE_MICRONUTRIENTS_ENABLED (a no-op
+    // when off). Never throws.
+    await afterMealSaved(db, {
+      mealLogId: mealRow.id,
+      isAdults,
+      entityId,
+      analysis: pending,
+      trigger: updatedExisting ? "correction" : "ingestion",
+    });
 
     try {
       if (conv.whatsapp_number) {
         await sendTextMessage(
           conv.whatsapp_number,
-          `Since I didn't hear back, I've saved your ${formatStaleMealLabel(resolvedLabel).toLowerCase()} using my best guess: ${pending.summary}.`
+          `Since I didn't hear back, I've ${updatedExisting ? "updated" : "saved"} your ${formatStaleMealLabel(resolvedLabel).toLowerCase()} using my best guess: ${pending.summary}.`
         );
       }
     } catch (err) {
@@ -663,8 +743,10 @@ async function runResolveStaleClarifications(db: ReturnType<typeof createService
     // notifying is done — but the family-plan caregiver watching from the
     // app got nothing, so every meal whose clarification went unanswered
     // was invisible to them while still appearing in the app. Same
-    // best-effort contract as the WhatsApp path: never throws.
-    if (isAdults && adultsContact) {
+    // best-effort contract as the WhatsApp path: never throws. Not sent
+    // again for an update: the caregiver heard about this meal when it was
+    // first saved, as with any other correction.
+    if (isAdults && adultsContact && !updatedExisting) {
       await notifyCaregiverOfFamilyMeal(db, {
         workspaceId: conv.workspace_id,
         mealType: resolvedLabel,

@@ -24,7 +24,9 @@ import {
   FoodAnalysisResult,
   MealType,
   ANALYZER_MODEL_VERSION,
+  ANALYZER_PROMPT_VERSION,
 } from "@/lib/ai/food-analyzer";
+import { classifyCorrection, portionHistoryLines, type PortionCorrectionRow } from "@/lib/ai/portion-reference";
 import { analysisHasFoodContent } from "@/lib/ai/meal-content";
 import { getEntitlementSnapshot } from "@/lib/entitlements/entitlements";
 import { END_USER_DASHBOARD_ENABLED } from "@/lib/billing/feature-flags";
@@ -57,6 +59,17 @@ import { buildCoachingSuggestion } from "@/lib/rag/coaching-suggestions";
 import { getEarnedCards, type ShareCardMealInput } from "@/lib/share-cards/triggers";
 import { SHARE_CARD_CONCEPTS } from "@/lib/share-cards/concepts";
 import { canShowImmediatePrompt } from "@/lib/share-cards/selector";
+import { micronutrientsEnabled } from "@/lib/nutrients/flags";
+import { afterMealSaved } from "@/lib/nutrients/pipeline";
+import {
+  formatTargetLines,
+  formatThisMeal,
+  loadWhatsAppGuidance,
+  mealRowFrom,
+  totalsToday,
+  totalsWith,
+  type WhatsAppGuidance,
+} from "@/lib/guidance/whatsapp";
 
 const MY_PROGRESS_CTA = "\n\n📊 Want to see your own progress? Reply *My Progress* anytime.";
 
@@ -370,6 +383,15 @@ interface PendingMeal extends FoodAnalysisResult {
   updatedAt: string;
 }
 
+/** The meal_logs row this pending meal is an edit of, if any: a saved meal,
+ * or a correction to one that paused on a clarification question. The
+ * second case matters: when savedMealId was dropped there, the saved meal
+ * kept its old numbers and the answer (or the 10-minute stale sweep, or a
+ * new photo) inserted the corrected meal as a second row. */
+function savedMealIdOf(p: PendingMeal | null | undefined): string | undefined {
+  return p && (p.status === "saved" || p.status === "awaiting_clarification") ? p.savedMealId : undefined;
+}
+
 const RECENT_SAVE_WINDOW_MS = 60 * 60 * 1000; // a correction after this long is treated as a new meal, not an edit
 
 // A follow-up text within this long of the save is assumed to be about
@@ -586,9 +608,68 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
   // server's or a hardcoded default.
   const contactTimezone: string | undefined = isAdults ? entity.timezone : undefined;
 
+  // Nutrition Guidance, loaded at most once per message and only by the
+  // paths that report against a target. Null means Tracking, which in
+  // production is everyone until the target policy is reviewed. Never
+  // throws: a failure here degrades to the Tracking reply, never to a lost
+  // meal.
+  let guidanceLoad: Promise<WhatsAppGuidance | null> | undefined;
+  const getGuidance = () =>
+    (guidanceLoad ??= loadWhatsAppGuidance(db, { contactId: entityId, contactType: isAdults ? "adults" : "gym" }).catch(
+      (err) => {
+        console.error("[whatsapp] guidance load failed:", err instanceof Error ? err.message : err);
+        return null;
+      }
+    ));
+  /** This meal in full, and the day against the target with it counted. */
+  const guidanceLines = (guidance: WhatsAppGuidance, analysis: FoodAnalysisResult, mealId: string) => {
+    const row = mealRowFrom(analysis, mealId, new Date().toISOString());
+    return { thisMeal: formatThisMeal(row), today: formatTargetLines(totalsWith(guidance, row)) };
+  };
+
   // Every analysis carries the contact's timezone so the vision prompt is
   // told which region's dishes to expect (see src/lib/ai/region-context.ts).
-  const analyzeForContact = (input: Parameters<typeof analyzeFood>[0]) => analyzeFood({ ...input, timezone: contactTimezone });
+  // Vitamin and mineral fields are asked for only for someone in Guidance
+  // (and only while GUIDANCE_MICRONUTRIENTS_ENABLED is on): with the flag
+  // off this costs nothing and changes nothing.
+  //
+  // A fresh analysis (not a correction) also carries this person's recent
+  // portion corrections, so "the avocado is 1/4" carries over to their next
+  // photo instead of having to be made again. Loaded at most once per
+  // message, and never throws: no history is the fallback, never a lost meal.
+  let portionHistoryLoad: Promise<string[]> | undefined;
+  const getPortionHistory = () =>
+    (portionHistoryLoad ??= (async () => {
+      try {
+        const since = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
+        const { data, error } = await db
+          .from("meal_portion_corrections")
+          .select("user_correction_text, original_foods:original_model_output->foods, final_foods:final_logged_meal->foods")
+          .eq("user_id", entityId)
+          .eq("user_type", isAdults ? "adults" : "gym")
+          .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(15);
+        if (error || !Array.isArray(data)) return [];
+        return portionHistoryLines(data as PortionCorrectionRow[]);
+      } catch (err) {
+        console.error("[whatsapp] portion history load failed:", err instanceof Error ? err.message : err);
+        return [];
+      }
+    })());
+
+  const analyzeForContact = async (input: Parameters<typeof analyzeFood>[0]) => {
+    const [guidance, portionHistory] = await Promise.all([
+      micronutrientsEnabled() ? getGuidance() : Promise.resolve(null),
+      input.correctionContext ? Promise.resolve([]) : getPortionHistory(),
+    ]);
+    return analyzeFood({
+      ...input,
+      timezone: contactTimezone,
+      micronutrientFields: guidance != null,
+      ...(portionHistory.length ? { portionHistory } : {}),
+    });
+  };
 
   // Mark invite accepted on first-ever message from this contact
   if (isAdults && adultsContact.invite_sent_at && !adultsContact.invite_accepted_at) {
@@ -871,6 +952,9 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     scheduleCoachingSuggestion(mealRow.id, analysis);
     await notifyCaregiverOfFamilyMeal(resolvedLabel, analysis);
     await updateDietaryProfileForSavedMeal(db, isAdults, entityId, analysis);
+    // Vitamins and minerals, behind GUIDANCE_MICRONUTRIENTS_ENABLED (a no-op
+    // when off). Never throws: the meal is already saved.
+    await afterMealSaved(db, { mealLogId: mealRow.id, isAdults, entityId, analysis, trigger: "ingestion" });
     return mealRow.id;
   }
 
@@ -974,6 +1058,17 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
       return;
     }
     const resolvedLabel = resolveMealLabel(pending.meal_type, new Date(), contactTimezone);
+    // A correction to an already-saved meal updates that row, not a second one.
+    const editingMealId = savedMealIdOf(pending);
+    if (editingMealId) {
+      await updateSavedMeal(editingMealId, pending, resolvedLabel);
+      await sendTextMessage(
+        msg.from,
+        `Since a new photo came in, I've updated your earlier ${formatMealLabel(resolvedLabel).toLowerCase()} using my best guess: ${pending.summary}.`
+      );
+      await setConvState("idle", { ...toPendingMeal(pending, "saved"), savedMealId: editingMealId });
+      return;
+    }
     const savedMealId = await saveMeal(pending, resolvedLabel);
     await sendTextMessage(
       msg.from,
@@ -1028,6 +1123,8 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
       })
       .eq("id", mealLogId);
     if (error) console.error("[whatsapp] meal_logs update failed:", error.message);
+    // The correction replaces this meal's estimate in place.
+    else await afterMealSaved(db, { mealLogId, isAdults, entityId, analysis, trigger: "correction" });
   }
 
   /** "Undo" — removes an already-auto-saved meal_logs row outright.
@@ -1089,7 +1186,7 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         // console's human corrections can be compared across budgets —
         // this is the measurement the 512 decision explicitly deferred to.
         model_version: ANALYZER_MODEL_VERSION,
-        prompt_version: "v2",
+        prompt_version: ANALYZER_PROMPT_VERSION,
         taxonomy_version: "v1",
         food_knowledge_base_version: "v1",
         detected_items_json: analysis.foods,
@@ -1125,23 +1222,12 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     mealLogId?: string
   ) {
     try {
+      // Nothing worth recording when the correction didn't move the
+      // estimate in any way we'd want to learn from.
+      const issueType = classifyCorrection(previous, corrected);
+      if (!issueType) return;
       const prevProtein = (previous.total_protein_min + previous.total_protein_max) / 2;
       const newProtein = (corrected.total_protein_min + corrected.total_protein_max) / 2;
-      const proteinDelta = newProtein - prevProtein;
-      const proteinChangedMeaningfully = Math.abs(proteinDelta) >= Math.max(5, prevProtein * 0.2);
-      const foodChanged = previous.foods.map((f) => f.name.toLowerCase()).join(",") !== corrected.foods.map((f) => f.name.toLowerCase()).join(",");
-      const mealTypeChanged = previous.meal_type !== corrected.meal_type;
-
-      // Nothing worth recording — the correction didn't move the estimate
-      // in any way we'd want to learn from.
-      if (!proteinChangedMeaningfully && !foodChanged && !mealTypeChanged) return;
-
-      let issueType: string;
-      if (foodChanged && !proteinChangedMeaningfully) issueType = "wrong_food";
-      else if (mealTypeChanged && !proteinChangedMeaningfully && !foodChanged) issueType = "wrong_meal_type";
-      else if (proteinDelta < 0) issueType = "portion_overestimate";
-      else if (proteinDelta > 0) issueType = "portion_underestimate";
-      else issueType = "wrong_calories";
 
       const primaryFood = corrected.foods[0]?.name ?? previous.foods[0]?.name ?? null;
 
@@ -1197,30 +1283,63 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         ? buildHighImpactClarificationMessage(analysis, decision)
         : buildLowConfidenceClarificationMessage(decision, contactTimezone);
       await sendTextMessage(msg.from, clarificationMsg);
-      await setConvState("awaiting_clarification", toPendingMeal(analysis, "awaiting_clarification"));
+      // Keeps the saved meal this is a correction of, so the answer updates it.
+      await setConvState("awaiting_clarification", {
+        ...toPendingMeal(analysis, "awaiting_clarification"),
+        savedMealId: savedMealIdOf(opts.existing),
+      });
       return;
     }
 
     const resolvedLabel = opts.statedMealType
       ? resolveMealLabel(opts.statedMealType, new Date(), contactTimezone, { userStated: true })
       : resolveMealLabel(analysis.meal_type, new Date(), contactTimezone);
-    const existing = opts.existing;
+    const editingMealId = savedMealIdOf(opts.existing);
 
-    // Updating an already-saved meal (a correction, or a clarification
-    // answer for a meal that — unusually — was already saved) happens in
-    // place: never a second meal_logs row for the same meal.
-    if (existing?.status === "saved" && existing.savedMealId) {
-      await updateSavedMeal(existing.savedMealId, analysis, resolvedLabel);
-      await sendTextMessage(msg.from, buildCorrectionUpdateMessage(resolvedLabel, analysis));
-      await setConvState("idle", { ...toPendingMeal(analysis, "saved"), savedMealId: existing.savedMealId });
+    // Updating an already-saved meal (a correction, or the answer to a
+    // question that correction raised) happens in place: never a second
+    // meal_logs row for the same meal.
+    if (editingMealId) {
+      // Loaded before the update, so today's rows still hold the old
+      // version of this meal and totalsWith swaps it out. A meal from an
+      // earlier day isn't in them, and gets the Tracking reply instead of
+      // being counted against today.
+      const guidance = await getGuidance();
+      const correctsToday = guidance?.mealsToday.some((m) => m.id === editingMealId) ?? false;
+      await updateSavedMeal(editingMealId, analysis, resolvedLabel);
+      await sendTextMessage(
+        msg.from,
+        buildCorrectionUpdateMessage(
+          resolvedLabel,
+          analysis,
+          guidance && correctsToday ? guidanceLines(guidance, analysis, editingMealId) : undefined
+        )
+      );
+      await setConvState("idle", { ...toPendingMeal(analysis, "saved"), savedMealId: editingMealId });
       return;
     }
 
-    const priorTotals = await getDailyTotals();
+    // Guidance is loaded before the insert, like priorTotals: a read
+    // straight after it may not see the new meal, so it's added in memory.
+    const guidance = await getGuidance();
+    const priorTotals = guidance ? null : await getDailyTotals();
     const savedMealId = await saveMeal(analysis, resolvedLabel);
     if (!savedMealId) {
       await sendTextMessage(msg.from, MEAL_SAVE_FAILED_MESSAGE);
       await setConvState("awaiting_confirmation", toPendingMeal(analysis, "pending_confirmation"));
+      return;
+    }
+    if (guidance) {
+      // Guidance reports and doesn't coach: no next-meal tip and no
+      // celebration line, just the meal and where the day stands.
+      const guidanceMsg = buildAutoSaveMessage(analysis, resolvedLabel, decision, {
+        timezone: contactTimezone,
+        seed,
+        isClarificationResolution: opts.isClarificationResolution,
+        guidance: guidanceLines(guidance, analysis, savedMealId),
+      });
+      await sendTextMessage(msg.from, guidanceMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : ""));
+      await setConvState("idle", { ...toPendingMeal(analysis, "saved"), savedMealId });
       return;
     }
     const dailyTotals = addMealToTotals(priorTotals, analysis);
@@ -1304,12 +1423,15 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
 
     if (isZeroMacro(analysis) && !analysis.is_zero_calorie_item) {
       await sendTextMessage(msg.from, buildClarificationMessage(seed));
-      await setConvState("awaiting_clarification", toPendingMeal(analysis, "awaiting_clarification"));
+      await setConvState("awaiting_clarification", {
+        ...toPendingMeal(analysis, "awaiting_clarification"),
+        savedMealId: savedMealIdOf(previous),
+      });
       return;
     }
 
     if (previous) {
-      await recordPortionCorrectionFeedback(previous, analysis, correctionText, previous.status === "saved" ? previous.savedMealId : undefined);
+      await recordPortionCorrectionFeedback(previous, analysis, correctionText, savedMealIdOf(previous));
     }
 
     await finalizeEstimate(analysis, {
@@ -1352,6 +1474,16 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
   // "show today" — a plain daily summary, doesn't touch conversation state
   // or the AI, safe to answer immediately.
   if (msg.type === "text" && msg.text && isShowToday(msg.text)) {
+    const guidance = await getGuidance();
+    if (guidance) {
+      const today = totalsToday(guidance);
+      const head =
+        today.mealCount === 0
+          ? "No meals logged yet today."
+          : `${today.mealCount} ${today.mealCount === 1 ? "meal" : "meals"} logged today.`;
+      await sendTextMessage(msg.from, `${head}\n\n${formatTargetLines(today)}`);
+      return;
+    }
     const totals = await getDailyTotals();
     if (!totals || (totals.protein === 0 && totals.calories === 0)) {
       await sendTextMessage(msg.from, "No meals logged yet today.");

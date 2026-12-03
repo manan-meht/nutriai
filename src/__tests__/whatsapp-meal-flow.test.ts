@@ -117,6 +117,7 @@ function makeFakeSupabase(contact: any) {
 
   return {
     _mealLogs: mealLogs,
+    _conversation: () => conversationRow,
     from: (table: string) => {
       if (table === "adults_contacts") {
         return { select: () => ({ order: async () => ({ data: [contact] }) }) };
@@ -195,10 +196,17 @@ function highImpactAmbiguityDecision(question: string) {
 
 /** Wires up the common mocks every test needs, and returns the imported
  * modules so each test can further configure per-test return values. */
-async function setup(contactOverrides: Record<string, unknown> = {}) {
+async function setup(contactOverrides: Record<string, unknown> = {}, opts: { guidance?: unknown } = {}) {
   jest.resetModules();
   const fakeDb = makeFakeSupabase({ ...contact, ...contactOverrides });
   jest.doMock("@supabase/supabase-js", () => ({ createClient: () => fakeDb }));
+  // Nutrition Guidance's loader is the only part stubbed: null (the
+  // default) is what production returns today, so every other test here
+  // still exercises the Tracking replies. The formatters stay real.
+  jest.doMock("@/lib/guidance/whatsapp", () => ({
+    ...jest.requireActual("@/lib/guidance/whatsapp"),
+    loadWhatsAppGuidance: jest.fn().mockResolvedValue(opts.guidance ?? null),
+  }));
 
   const foodAnalyzer = await import("@/lib/ai/food-analyzer");
   (foodAnalyzer.resolveMealLabel as jest.Mock).mockImplementation((t: string) => t);
@@ -453,5 +461,154 @@ describe("handleIncomingMessage — confidence-based auto-save flow", () => {
     expect(fakeDb._mealLogs.length).toBe(1); // unchanged — the question didn't touch the saved meal
     expect(sendTextMessage).toHaveBeenCalledWith("911234567890", expect.stringContaining("500-600 kcal"));
     expect(sendTextMessage).toHaveBeenCalledWith("911234567890", expect.stringContaining("was this just a question"));
+  });
+});
+
+// A correction to a saved meal whose re-analysis comes back unsure pauses on
+// a question. That pause used to drop savedMealId, so the saved meal kept its
+// old numbers while the answer, a new photo, or the stale sweep inserted the
+// corrected meal as a second row. Seen in production: a butter toast
+// corrected to a burrito ended up as three meals (toast, burrito, burrito).
+describe("handleIncomingMessage — a correction that pauses on a question", () => {
+  afterEach(() => jest.resetModules());
+
+  async function savedMealThenUnsureCorrection() {
+    const ctx = await setup();
+    const { fakeDb, foodAnalyzer, handleIncomingMessage } = ctx;
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis({ summary: "butter toast" }));
+    await handleIncomingMessage(photoMsg, photoBuffer);
+    expect(fakeDb._mealLogs).toHaveLength(1);
+    const mealId = fakeDb._mealLogs[0].id;
+
+    // The correction's re-analysis is unsure, so the bot asks before saving.
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis({
+      summary: "protein burrito", total_calories_min: 700, total_calories_max: 900,
+      has_high_impact_ambiguity: true, clarification_question: "Chicken or paneer?",
+    }));
+    (foodAnalyzer.computeSaveDecision as jest.Mock).mockReturnValueOnce(highImpactAmbiguityDecision("Chicken or paneer?"));
+    (foodAnalyzer.buildHighImpactClarificationMessage as jest.Mock).mockReturnValue("Chicken or paneer?");
+    await handleIncomingMessage({ from: "911234567890", type: "text", text: "It was a protein burrito" });
+
+    expect(fakeDb._mealLogs).toHaveLength(1);
+    expect(fakeDb._conversation().state).toBe("awaiting_clarification");
+    expect(fakeDb._conversation().pending_meal.savedMealId).toBe(mealId);
+    return { ...ctx, mealId };
+  }
+
+  it("answering the question updates the saved meal instead of adding a second one", async () => {
+    const { fakeDb, foodAnalyzer, sendTextMessage, handleIncomingMessage, mealId } = await savedMealThenUnsureCorrection();
+
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis({
+      summary: "chicken burrito", total_calories_min: 750, total_calories_max: 850,
+    }));
+    await handleIncomingMessage({ from: "911234567890", type: "text", text: "Chicken" });
+
+    expect(fakeDb._mealLogs).toHaveLength(1);
+    expect(fakeDb._mealLogs[0]).toMatchObject({
+      id: mealId, ai_summary: "chicken burrito", total_calories_min: 750, total_calories_max: 850,
+    });
+    expect(sendTextMessage).toHaveBeenCalledWith("911234567890", expect.stringContaining("updated the log"));
+    expect(fakeDb._conversation().pending_meal).toMatchObject({ status: "saved", savedMealId: mealId });
+  });
+
+  it("a new photo before the answer applies the best guess to the saved meal, then logs the photo", async () => {
+    const { fakeDb, foodAnalyzer, sendTextMessage, handleIncomingMessage, mealId } = await savedMealThenUnsureCorrection();
+
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis({ summary: "evening snack", meal_type: "snack" }));
+    await handleIncomingMessage(photoMsg, new Uint8Array([4, 5, 6]));
+
+    expect(fakeDb._mealLogs).toHaveLength(2);
+    expect(fakeDb._mealLogs[0]).toMatchObject({ id: mealId, ai_summary: "protein burrito", total_calories_max: 900 });
+    expect(fakeDb._mealLogs[1].ai_summary).toBe("evening snack");
+    expect(sendTextMessage).toHaveBeenCalledWith("911234567890", expect.stringContaining("updated your earlier"));
+  });
+
+  it("a fresh meal that pauses on a question still saves as a new meal once answered", async () => {
+    const { fakeDb, foodAnalyzer, handleIncomingMessage } = await setup();
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis());
+    await handleIncomingMessage(photoMsg, photoBuffer);
+    expect(fakeDb._mealLogs).toHaveLength(1);
+
+    // A second, unrelated photo that is unsure: no savedMealId to carry.
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis({ summary: "dinner plate", has_high_impact_ambiguity: true }));
+    (foodAnalyzer.computeSaveDecision as jest.Mock).mockReturnValueOnce(highImpactAmbiguityDecision("Tofu or paneer?"));
+    (foodAnalyzer.buildHighImpactClarificationMessage as jest.Mock).mockReturnValue("Tofu or paneer?");
+    await handleIncomingMessage(photoMsg, new Uint8Array([7, 8, 9]));
+    expect(fakeDb._conversation().pending_meal.savedMealId).toBeUndefined();
+
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValueOnce(realFoodAnalysis({ summary: "paneer dinner" }));
+    await handleIncomingMessage({ from: "911234567890", type: "text", text: "Paneer" });
+
+    expect(fakeDb._mealLogs).toHaveLength(2);
+    expect(fakeDb._mealLogs[0].ai_summary).toBe("rice and chicken curry");
+    expect(fakeDb._mealLogs[1].ai_summary).toBe("paneer dinner");
+  });
+});
+
+describe("handleIncomingMessage — Nutrition Guidance mode", () => {
+  afterEach(() => jest.resetModules());
+
+  // Today in the guidance's own timezone, so the meal saved "now" counts.
+  const timezone = "Asia/Kolkata";
+  const today = () =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const guidance = () => ({
+    date: today(),
+    timezone,
+    target: { caloriesKcal: 1890, proteinG: 95, carbsG: 230, fatG: 63, fiberG: 30 },
+    // A breakfast already logged today.
+    mealsToday: [
+      {
+        id: "breakfast-1",
+        loggedAt: new Date().toISOString(),
+        totalCaloriesMin: 550, totalCaloriesMax: 650,
+        totalProteinMin: 28, totalProteinMax: 32,
+        totalCarbsMin: 80, totalCarbsMax: 90,
+        totalFatMin: 18, totalFatMax: 22,
+        totalFiberMin: 6, totalFiberMax: 8,
+      },
+    ],
+  });
+
+  it("reports the meal in full and the day against the target, with the new meal counted once", async () => {
+    const { fakeDb, foodAnalyzer, sendTextMessage, handleIncomingMessage } = await setup({}, { guidance: guidance() });
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis());
+
+    await handleIncomingMessage(photoMsg, photoBuffer);
+
+    expect(fakeDb._mealLogs.length).toBe(1);
+    const opts = (foodAnalyzer.buildAutoSaveMessage as jest.Mock).mock.calls[0][3];
+    // No "Today so far" totals and no next-meal tip: the guidance lines
+    // replace both.
+    expect(opts.dailyTotals).toBeUndefined();
+    // 400-500 kcal and 25-30 g protein; this analysis reports no fiber.
+    expect(opts.guidance.thisMeal).toBe("This meal: 450 kcal · 28 g protein · 0 g carbs · 0 g fat · fiber unknown");
+    // Breakfast 600 + lunch 450, against 1,890.
+    expect(opts.guidance.today).toContain("Calories 1,050 / 1,890 kcal · 840 kcal left");
+    expect(opts.guidance.today).toContain("Protein 58 / 95 g · 37 g left");
+    // Lunch had no fiber estimate, so the fiber total is only a floor.
+    expect(opts.guidance.today).toContain("Fiber at least 7 / 30 g · 23 g left");
+    expect(sendTextMessage).toHaveBeenCalledWith("911234567890", expect.stringContaining("Logged lunch ✅"));
+  });
+
+  it("answers 'today' with the day against the target", async () => {
+    const { sendTextMessage, handleIncomingMessage } = await setup({}, { guidance: guidance() });
+
+    await handleIncomingMessage({ from: "911234567890", type: "text" as const, text: "today" });
+
+    expect(sendTextMessage).toHaveBeenCalledWith(
+      "911234567890",
+      expect.stringContaining("1 meal logged today.\n\nToday vs your target:\nCalories 600 / 1,890 kcal · 1,290 kcal left")
+    );
+  });
+
+  it("keeps the Tracking reply when Guidance isn't in effect", async () => {
+    const { foodAnalyzer, handleIncomingMessage } = await setup();
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis());
+
+    await handleIncomingMessage(photoMsg, photoBuffer);
+
+    const opts = (foodAnalyzer.buildAutoSaveMessage as jest.Mock).mock.calls[0][3];
+    expect(opts.guidance).toBeUndefined();
   });
 });
