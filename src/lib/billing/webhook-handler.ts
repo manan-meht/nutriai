@@ -10,7 +10,11 @@ export type WebhookOutcome =
   | { result: "invalid_signature" }
   | { result: "duplicate" } // already processed — idempotent no-op
   | { result: "ignored"; reason: string } // valid but not an event type we act on, or no matching entitlement
-  | { result: "processed" };
+  | { result: "processed" }
+  // Could not be recorded or applied right now. The routes answer 500 so the
+  // provider retries; the event is left unprocessed, so the retry does the
+  // work again instead of being skipped as a duplicate.
+  | { result: "error"; reason: string };
 
 /**
  * Shared webhook pipeline for both providers: verify signature -> record
@@ -54,10 +58,18 @@ export async function processProviderWebhook(
       event_type: verified.eventType,
       payload: verified.payload as object,
     });
-    // A unique-constraint conflict here means a concurrent request beat us
-    // to recording this same event — treat it the same as "already seen"
-    // and let that other request's processing (or a future retry) own it.
-    if (insertError) return { result: "duplicate" };
+    if (insertError) {
+      // 23505 (unique_violation): a concurrent request beat us to recording
+      // this same event — treat it as "already seen" and let that other
+      // request's processing (or a future retry) own it.
+      if (insertError.code === "23505") return { result: "duplicate" };
+      // Anything else (an enum value the column rejects, a schema change, a
+      // bad service key) must not look like success. Answering 200 here once
+      // swallowed every store webhook on the RevenueCat route (migration
+      // 0042): the provider never retried and nothing was logged.
+      console.error(`[${providerName} webhook] failed to record event:`, verified.eventId, insertError.message);
+      return { result: "error", reason: "could not record event" };
+    }
   }
 
   const subscriptionId = extractSubscriptionId(providerName, verified.payload);
@@ -82,10 +94,14 @@ export async function processProviderWebhook(
     return { result: "ignored", reason: "no matching entitlement or subscription id" };
   }
 
+  // A signed event names a subscription the provider just sent us, so a
+  // failed lookup is a fault on our side (network, a key from the wrong
+  // mode), not a missing subscription — both adapters return null for any
+  // error. Left unprocessed so the provider's retry tries again.
   const snapshot = await provider.retrieveSubscription(subscriptionId);
   if (!snapshot) {
-    await markProcessed(admin, providerName, verified.eventId);
-    return { result: "ignored", reason: "subscription not found at provider" };
+    console.error(`[${providerName} webhook] could not fetch subscription`, subscriptionId, "for event", verified.eventId);
+    return { result: "error", reason: "could not fetch subscription from provider" };
   }
 
   // Stripe/Razorpay checkouts always go through recordCheckoutIntent first
@@ -99,13 +115,20 @@ export async function processProviderWebhook(
     return { result: "ignored", reason: "workspace not found" };
   }
 
-  await applyProviderSubscriptionSnapshot({
-    workspaceId: target.workspaceId,
-    module: target.module,
-    provider: providerName,
-    snapshot,
-    ownerId: workspace.owner_id,
-  });
+  try {
+    await applyProviderSubscriptionSnapshot({
+      workspaceId: target.workspaceId,
+      module: target.module,
+      provider: providerName,
+      snapshot,
+      ownerId: workspace.owner_id,
+    });
+  } catch (err) {
+    // Left unprocessed: the upsert is idempotent and the welcome email is
+    // guarded by welcome_email_sent_at, so the retry is safe.
+    console.error(`[${providerName} webhook] failed to apply subscription:`, verified.eventId, err instanceof Error ? err.message : err);
+    return { result: "error", reason: "could not save subscription" };
+  }
 
   await markProcessed(admin, providerName, verified.eventId);
   return { result: "processed" };

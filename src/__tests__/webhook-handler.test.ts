@@ -8,7 +8,10 @@ import type { PaymentProvider, ProviderSubscriptionSnapshot } from "@/lib/billin
 // from somewhere, so this table lookup is real, not incidental.
 function makeFakeServiceClient(
   existingEvents: Map<string, { processed_at: string | null }>,
-  workspaceOwners: Map<string, string> = new Map([["ws-family-1", "owner-1"], ["ws-1", "owner-1"]])
+  workspaceOwners: Map<string, string> = new Map([["ws-family-1", "owner-1"], ["ws-1", "owner-1"]]),
+  /** Makes the payment_webhook_events insert itself fail, e.g. a column
+   * rejecting the value (the RevenueCat enum failure, migration 0042). */
+  insertFailure: { code: string; message: string } | null = null
 ) {
   return {
     from: (table: string) => {
@@ -38,8 +41,9 @@ function makeFakeServiceClient(
           }),
         }),
         insert: async (row: any) => {
+          if (insertFailure) return { error: insertFailure };
           const key = `${row.provider}:${row.provider_event_id}`;
-          if (existingEvents.has(key)) return { error: { message: "duplicate key" } };
+          if (existingEvents.has(key)) return { error: { code: "23505", message: "duplicate key" } };
           existingEvents.set(key, { processed_at: null });
           return { error: null };
         },
@@ -211,6 +215,88 @@ describe("processProviderWebhook", () => {
 
     expect(outcome).toEqual({ result: "ignored", reason: expect.any(String) });
     expect(applySnapshot).not.toHaveBeenCalled();
+  });
+
+  describe("failures are errors, never a silent 200", () => {
+    const payload = { data: { object: { object: "subscription", id: "sub_123", customer: "cus_123" } } };
+
+    function setUp(opts: {
+      insertFailure?: { code: string; message: string };
+      applySnapshot?: jest.Mock;
+    } = {}) {
+      jest.resetModules();
+      const events = new Map<string, { processed_at: string | null }>();
+      const applySnapshot = opts.applySnapshot ?? jest.fn().mockResolvedValue(undefined);
+      jest.doMock("@/lib/supabase/server", () => ({
+        createServiceClient: () => makeFakeServiceClient(events, undefined, opts.insertFailure ?? null),
+      }));
+      jest.doMock("@/lib/entitlements/entitlements", () => ({
+        findEntitlementByProviderSubscriptionId: jest.fn().mockResolvedValue({ workspaceId: "ws-family-1", module: "adults" }),
+        findEntitlementByProviderCustomerId: jest.fn(),
+        applyProviderSubscriptionSnapshot: applySnapshot,
+      }));
+      return { events, applySnapshot };
+    }
+
+    const verifyResult = (eventId: string) => ({ valid: true, eventId, eventType: "customer.subscription.updated", payload });
+
+    it("returns an error, not 'duplicate', when the event can't be recorded", async () => {
+      const { applySnapshot } = setUp({
+        insertFailure: { code: "22P02", message: 'invalid input value for enum payment_provider: "stripe"' },
+      });
+      const { processProviderWebhook } = await import("@/lib/billing/webhook-handler");
+      const provider = makeFakeProvider({ verifyResult: verifyResult("evt_unsaved"), subscriptionSnapshot: baseSnapshot });
+
+      const outcome = await processProviderWebhook(provider, "stripe", JSON.stringify(payload), "sig");
+
+      expect(outcome).toEqual({ result: "error", reason: expect.any(String) });
+      expect(applySnapshot).not.toHaveBeenCalled();
+    });
+
+    it("still treats a unique violation on insert as a duplicate (a concurrent delivery recorded it)", async () => {
+      const { applySnapshot } = setUp({ insertFailure: { code: "23505", message: "duplicate key value" } });
+      const { processProviderWebhook } = await import("@/lib/billing/webhook-handler");
+      const provider = makeFakeProvider({ verifyResult: verifyResult("evt_race"), subscriptionSnapshot: baseSnapshot });
+
+      const outcome = await processProviderWebhook(provider, "stripe", JSON.stringify(payload), "sig");
+
+      expect(outcome).toEqual({ result: "duplicate" });
+      expect(applySnapshot).not.toHaveBeenCalled();
+    });
+
+    it("leaves the event unprocessed when the subscription lookup fails, so the provider's retry applies it", async () => {
+      const { events, applySnapshot } = setUp();
+      const { processProviderWebhook } = await import("@/lib/billing/webhook-handler");
+      const provider = makeFakeProvider({ verifyResult: verifyResult("evt_lookup"), subscriptionSnapshot: baseSnapshot });
+      (provider.retrieveSubscription as jest.Mock).mockResolvedValueOnce(null);
+
+      const first = await processProviderWebhook(provider, "stripe", JSON.stringify(payload), "sig");
+      expect(first).toEqual({ result: "error", reason: expect.any(String) });
+      expect(events.get("stripe:evt_lookup")).toEqual({ processed_at: null });
+      expect(applySnapshot).not.toHaveBeenCalled();
+
+      const retry = await processProviderWebhook(provider, "stripe", JSON.stringify(payload), "sig");
+      expect(retry).toEqual({ result: "processed" });
+      expect(applySnapshot).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the event unprocessed when saving the subscription fails, so the provider's retry applies it", async () => {
+      const applySnapshot = jest.fn()
+        .mockRejectedValueOnce(new Error("Failed to apply subscription snapshot: connection reset"))
+        .mockResolvedValueOnce(undefined);
+      const { events } = setUp({ applySnapshot });
+      const { processProviderWebhook } = await import("@/lib/billing/webhook-handler");
+      const provider = makeFakeProvider({ verifyResult: verifyResult("evt_save"), subscriptionSnapshot: baseSnapshot });
+
+      const first = await processProviderWebhook(provider, "stripe", JSON.stringify(payload), "sig");
+      expect(first).toEqual({ result: "error", reason: expect.any(String) });
+      expect(events.get("stripe:evt_save")).toEqual({ processed_at: null });
+
+      const retry = await processProviderWebhook(provider, "stripe", JSON.stringify(payload), "sig");
+      expect(retry).toEqual({ result: "processed" });
+      expect(events.get("stripe:evt_save")?.processed_at).toEqual(expect.any(String));
+      expect(applySnapshot).toHaveBeenCalledTimes(2);
+    });
   });
 });
 
