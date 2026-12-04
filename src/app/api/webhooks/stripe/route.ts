@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { stripeProvider } from "@/lib/billing/providers/stripe-provider";
-import { processProviderWebhook } from "@/lib/billing/webhook-handler";
+import { processProviderWebhook, type WebhookOutcome } from "@/lib/billing/webhook-handler";
 import { createServiceClient } from "@/lib/supabase/server";
 import { settleFromCheckoutSession } from "@/lib/club/payments";
 import { settlePackFromCheckoutSession } from "@/lib/club/pack-purchases";
@@ -34,17 +34,24 @@ export async function POST(request: NextRequest) {
   });
   if (packOutcome) return NextResponse.json({ received: true, result: "club_pack" });
 
-  const outcome = await processProviderWebhook(stripeProvider, "stripe", rawBody, signature).catch((err) => {
+  const outcome = await processProviderWebhook(stripeProvider, "stripe", rawBody, signature).catch((err): WebhookOutcome => {
     console.error("[stripe webhook] processing error:", err instanceof Error ? err.message : err);
-    return { result: "ignored" as const, reason: "internal error" };
+    return { result: "error", reason: "internal error" };
   });
 
   if (outcome.result === "invalid_signature") {
     return new NextResponse("Invalid signature", { status: 400 });
   }
 
-  // Always 200 for everything else (duplicate/ignored/processed) so Stripe
-  // doesn't retry events we've already handled or intentionally skip.
+  // 500 when the event couldn't be recorded or applied, so Stripe retries
+  // it (and flags the endpoint if it keeps failing) instead of believing a
+  // payment was handled.
+  if (outcome.result === "error") {
+    return NextResponse.json({ received: false, error: outcome.reason }, { status: 500 });
+  }
+
+  // 200 for everything else (duplicate/ignored/processed) so Stripe doesn't
+  // retry events we've already handled or intentionally skip.
   return NextResponse.json({ received: true, result: outcome.result });
 }
 
