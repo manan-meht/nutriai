@@ -4,8 +4,9 @@
 // web app's src/app/globals.css; keep the two in step.
 //
 // Lavender is used sparingly, one accent per card. "Over" is a soft amber,
-// never red. The next-meal card is the one light surface ("hero"), and every
-// text colour on it clears 4.5:1.
+// never red. The next-meal card ("hero") used to be a light lavender surface;
+// since 2026-12-15 it's a dark card like the rest (it stood out too much),
+// so the hero tokens are the ordinary card's, with the lavender accent.
 
 export const GM = {
   page: '#131217',
@@ -28,15 +29,14 @@ export const GM = {
   overSoft: 'rgba(245, 181, 68, 0.08)',
   overBorder: 'rgba(245, 181, 68, 0.35)',
   errorText: '#FCA5A5',
-  hero: '#DDD4FB',
-  heroText: '#1C1530',
-  heroTextSecondary: '#4A4166',
-  heroTextMuted: '#5F5880',
-  heroAccent: '#5634C0',
-  heroButton: '#5B3CC4',
-  heroBorder: 'rgba(28, 21, 48, 0.12)',
-  /** Errors on the light hero card, where the dark theme's pink is unreadable. */
-  heroError: '#8A1C1C',
+  hero: '#1B1A21',
+  heroText: '#ECEAF2',
+  heroTextSecondary: '#ABA7BA',
+  heroTextMuted: '#8E8A9E',
+  heroAccent: '#C9BAFF',
+  heroButton: '#B7A4FF',
+  heroBorder: 'rgba(255, 255, 255, 0.08)',
+  heroError: '#FCA5A5',
 } as const;
 
 /** The smallest tap target, in points (Apple HIG and Material both ask 44–48). */

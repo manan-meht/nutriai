@@ -124,7 +124,7 @@ export function HabitTodayCard({ habit, actions }: { habit: HabitView; actions?:
   }
 
   return (
-    <section className={`${card} lg:col-start-1`} aria-label="One change this week">
+    <section className={card} aria-label="One change this week">
       <p className={`${eyebrow} text-[var(--gm-accent-text)]`}>One change this week</p>
       {body}
     </section>

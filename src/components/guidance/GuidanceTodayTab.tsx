@@ -102,16 +102,16 @@ function NextMealCard({ guidance, viewer, actions }: { guidance: GuidanceDashboa
   return (
     <section
       aria-labelledby="next-meal-title"
-      className="rounded-2xl bg-[var(--gm-hero)] p-5 text-[var(--gm-hero-text)] sm:p-7 lg:col-start-1"
+      className={`${card} text-[var(--gm-text)] lg:col-span-2`}
     >
-      <p className={`${eyebrow} text-[var(--gm-hero-accent)]`}>
+      <p className={`${eyebrow} text-[var(--gm-accent-text)]`}>
         {Possessive(viewer)} next meal · {slot}
         {next?.isTomorrow ? " · tomorrow" : ""}
       </p>
       <h2 id="next-meal-title" className="mt-2 text-2xl font-bold tracking-tight sm:text-4xl">
         {headline}
       </h2>
-      <p className="mt-1 text-[var(--gm-hero-text-secondary)] sm:text-lg">{subline}</p>
+      <p className="mt-1 text-[var(--gm-text-secondary)] sm:text-lg">{subline}</p>
       {next && <GuidanceNextMeal key={`${next.date}:${next.slot}`} nextMeal={next} actions={actions} />}
     </section>
   );
@@ -167,7 +167,7 @@ function TodaySoFar({ guidance, actions }: { guidance: GuidanceDashboard; action
   if (!totals) return null;
   const count = totals.mealCount;
   return (
-    <section className={`${card} lg:col-start-2`} aria-labelledby="today-so-far-title">
+    <section className={card} aria-labelledby="today-so-far-title">
       <h2 id="today-so-far-title" className="text-2xl font-bold tracking-tight text-[var(--gm-text)]">
         Today so far
       </h2>
@@ -204,7 +204,7 @@ function RecentMeal({ guidance }: { guidance: GuidanceDashboard }) {
       ? clockTime(meal.loggedAt, guidance.timezone)
       : `${timeIn(meal.loggedAt, guidance.timezone, { weekday: "short" })} ${clockTime(meal.loggedAt, guidance.timezone)}`;
   return (
-    <section className={`${card} lg:col-start-2`} aria-label="Most recent meal">
+    <section className={`${card} lg:col-span-2`} aria-label="Most recent meal">
       <button
         type="button"
         aria-expanded={open}
@@ -258,10 +258,13 @@ export function GuidanceTodayTab({
         <p className="mt-1 text-lg text-[var(--gm-accent-text)] sm:text-2xl">{subtitle}</p>
       </div>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-        <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />
+      {/* The day's numbers lead, then the week's habit, then the meal
+          suggestion (2026-12-15: data before recommendations). On a wide
+          screen the first two sit side by side. */}
+      <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <TodaySoFar guidance={guidance} actions={actions} />
         {guidance.nextSteps && <HabitTodayCard habit={guidance.nextSteps.habit} actions={actions} />}
+        <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />
         <RecentMeal guidance={guidance} />
       </div>
 

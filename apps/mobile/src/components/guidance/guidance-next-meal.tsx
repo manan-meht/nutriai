@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
 
 import { GM } from '@/constants/guidance-theme';
 import { suggestionEstimateLine, fmt } from '@/lib/guidance-format';
@@ -13,38 +12,7 @@ import { useGuidanceAction, type GuidanceActions } from './use-guidance';
 // suggestion with "Plan this meal" and "Show another option". Mirrors the
 // web's GuidanceNextMeal.tsx. Planning never counts as eating; "I had this"
 // logs the planned portions as a meal, once, and a photo of the meal does
-// the same job. Everything here sits on the one light (hero) surface.
-
-const ROLE_COLOURS: Record<string, string> = { protein: '#7B5CE0', dal: '#B79A3E', base: '#EFE6CF', veg: '#4E9A5B', fruit: '#E59A45' };
-
-/** A plate drawn from the meal's own proportions: decorative, in place of
- * a food photo the product doesn't have. */
-function Plate({ suggestion, size = 76 }: { suggestion: MealSuggestion; size?: number }) {
-  const total = suggestion.components.reduce((s, c) => s + c.grams, 0) || 1;
-  const sweeps = suggestion.components.map((c) => (c.grams / total) * 360);
-  // Each wedge starts where the grams before it end.
-  const starts = sweeps.map((_, i) => sweeps.slice(0, i).reduce((a, s) => a + s, -90));
-  const arcs = suggestion.components.map((c, i) => {
-    const sweep = sweeps[i];
-    const start = starts[i];
-    const r = 52;
-    const toXY = (a: number) => [60 + r * Math.cos((a * Math.PI) / 180), 60 + r * Math.sin((a * Math.PI) / 180)];
-    const [x1, y1] = toXY(start);
-    const [x2, y2] = toXY(start + sweep - 0.01);
-    const large = sweep > 180 ? 1 : 0;
-    const d = `M60 60 L${x1} ${y1} A${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
-    return <Path key={c.id} d={d} fill={ROLE_COLOURS[c.role] ?? '#ccc'} />;
-  });
-  return (
-    <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      <Svg width={size} height={size} viewBox="0 0 120 120">
-        <Circle cx={60} cy={60} r={58} fill="#FFFFFF" />
-        {arcs}
-        <Circle cx={60} cy={60} r={58} fill="none" stroke="rgba(28,21,48,0.12)" strokeWidth={2} />
-      </Svg>
-    </View>
-  );
-}
+// the same job. It sits on an ordinary dark card, like the rest of Today.
 
 function SuggestionBody({ suggestion }: { suggestion: MealSuggestion }) {
   const datasets = [...new Set(suggestion.components.map((c) => c.source.dataset))].join(', ');
@@ -59,7 +27,6 @@ function SuggestionBody({ suggestion }: { suggestion: MealSuggestion }) {
             </Text>
           ))}
         </View>
-        <Plate suggestion={suggestion} />
       </View>
       <Text style={[styles.secondary, { marginTop: 8 }]}>{suggestionEstimateLine(suggestion.estimate)}</Text>
       {suggestion.brings ? (

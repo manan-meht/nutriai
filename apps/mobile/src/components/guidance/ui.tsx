@@ -110,7 +110,7 @@ export function PrimaryButton({
         style,
       ]}
     >
-      <Text style={[styles.primaryText, { color: hero ? '#FFFFFF' : GM.onAccent }]}>{label}</Text>
+      <Text style={[styles.primaryText, { color: GM.onAccent }]}>{label}</Text>
     </Pressable>
   );
 }

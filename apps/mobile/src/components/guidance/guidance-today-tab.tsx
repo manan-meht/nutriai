@@ -213,9 +213,11 @@ export function GuidanceTodayTab({
       </GText>
 
       <View style={{ marginTop: 20, gap: 14 }}>
-        <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />
+        {/* The day's numbers lead, then the week's habit, then the meal
+            suggestion (2026-12-15: data before recommendations). */}
         <TodaySoFar guidance={guidance} actions={actions} />
         {guidance.nextSteps && <HabitTodayCard habit={guidance.nextSteps.habit} actions={actions} />}
+        <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />
         <RecentMeal guidance={guidance} />
       </View>
 
@@ -242,7 +244,7 @@ export function GuidanceTodayTab({
 }
 
 const styles = StyleSheet.create({
-  hero: { backgroundColor: GM.hero, borderRadius: 18, padding: 20 },
+  hero: { backgroundColor: GM.hero, borderRadius: 18, padding: 20, borderWidth: 1, borderColor: GM.border },
   heroEyebrow: { fontSize: 12, lineHeight: 16, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: GM.heroAccent },
   heroTitle: { fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.3, color: GM.heroText, marginTop: 6 },
   heroSub: { fontSize: 16, lineHeight: 22, color: GM.heroTextSecondary, marginTop: 4 },
