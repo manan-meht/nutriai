@@ -115,6 +115,10 @@ export function useGuidanceAction() {
  * nothing Guidance-related to show (404), else the state. `failed` is set
  * when the last load got no answer; a failed refetch keeps what's on screen.
  */
+/** The subject again from its parts, which the hook depends on rather than
+ * on the object (a new object each render would refetch forever). */
+const subjectOf = (kind: GuidanceSubject['kind'], id: string) => ({ kind, id }) as GuidanceSubject;
+
 export function useGuidanceData(subject: GuidanceSubject | undefined, initial?: GuidanceResponse | null) {
   const [data, setData] = useState<GuidanceResponse | null | undefined>(initial);
   const [refreshing, setRefreshing] = useState(false);
@@ -128,7 +132,7 @@ export function useGuidanceData(subject: GuidanceSubject | undefined, initial?: 
     const request = ++latest.current;
     setRefreshing(true);
     try {
-      const next = await api.getGuidance(kind === 'gym' ? { kind: 'gym', id } : { kind: 'adults', id });
+      const next = await api.getGuidance(subjectOf(kind, id));
       if (request === latest.current) {
         setData(next);
         setFailed(false);
@@ -150,7 +154,7 @@ export function useGuidanceData(subject: GuidanceSubject | undefined, initial?: 
     let cancelled = false;
     const request = ++latest.current;
     api
-      .getGuidance(kind === 'gym' ? { kind: 'gym', id } : { kind: 'adults', id })
+      .getGuidance(subjectOf(kind, id))
       .then((next) => {
         if (cancelled || request !== latest.current) return;
         setData(next);

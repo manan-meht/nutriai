@@ -27,6 +27,7 @@ export function GuidanceScreen({
   actions,
   header,
   notice,
+  footer,
   onRefresh,
 }: {
   guidance: GuidanceDashboard;
@@ -39,6 +40,9 @@ export function GuidanceScreen({
   header?: ReactNode;
   /** Shown above the tabs' content, e.g. the WhatsApp invite. */
   notice?: ReactNode;
+  /** Below the tabs' content, on both tabs: settings that belong to the
+   * page rather than to Guidance, such as pausing sharing. */
+  footer?: ReactNode;
   /** Pull to refresh. Its spinner shows for a pull, not for the quiet
    * refetch after every action. */
   onRefresh?: () => Promise<void> | void;
@@ -150,6 +154,7 @@ export function GuidanceScreen({
               detailsRef={detailsRef}
             />
           )}
+          {footer ? <View style={{ marginTop: 24 }}>{footer}</View> : null}
         </View>
       </ScrollView>
 

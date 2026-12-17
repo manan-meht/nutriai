@@ -21,6 +21,17 @@ jest.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
+// End-user (WhatsApp code) sessions, by token. Kamlesh's family contact and
+// Ravi, a coach's client.
+const mockSessions: Record<string, { contactId: string; contactType: "adults" | "gym" }> = {
+  "session-kamlesh": { contactId: "contact-kamlesh", contactType: "adults" },
+  "session-ravi": { contactId: "client-ravi", contactType: "gym" },
+};
+jest.mock("@nutriai/end-user-core", () => ({
+  ...jest.requireActual("@nutriai/end-user-core"),
+  validateEndUserSessionToken: async (_db: unknown, token: string) => mockSessions[token] ?? null,
+}));
+
 let mockDb: unknown;
 jest.mock("@/lib/supabase/server", () => ({ createServiceClient: () => mockDb }));
 
@@ -136,5 +147,82 @@ describe("POST ops", () => {
     expect(data.nutrition_guidance[0]).toMatchObject({ mode: "guidance" });
     expect((await post("token-manan", "delete-everything", { type: "adults", id: KAMLESH })).status).toBe(404);
     expect((await post(null, "off", { type: "adults", id: KAMLESH })).status).toBe(401);
+  });
+});
+
+describe("the tracked person's own Guidance (me/), signed in with a WhatsApp code", () => {
+  const RAVI = "client-ravi";
+
+  /** Kamlesh as before, plus Ravi, a coach's client, with Guidance on. */
+  function ownRows(): GuidanceRows {
+    const data = rows("guidance");
+    data.gym_clients = [{ id: RAVI, trainer_id: "profile-coach", relationship_type: "coach_client", timezone: TZ, full_name: "Ravi" }];
+    data.nutrition_guidance.push({ id: "g2", gym_client_id: RAVI, mode: "guidance", activated_at: "2026-11-01T04:00:00Z", activated_via: "coach" });
+    data.nutrition_targets.push({ ...data.nutrition_targets[0], id: "t2", adults_contact_id: null, gym_client_id: RAVI });
+    return data;
+  }
+
+  const getOwn = (token: string | null, query = "") =>
+    GET(new NextRequest(`http://localhost/api/mobile/guidance/me/state${query}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }), {
+      params: Promise.resolve({ op: ["me", "state"] }),
+    });
+  const postOwn = (token: string | null, op: string, body: unknown) =>
+    POST(
+      new NextRequest(`http://localhost/api/mobile/guidance/me/${op}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ op: ["me", op] }) }
+    );
+
+  it("needs a valid session token; an account's token isn't one", async () => {
+    mockDb = makeGuidanceDb(ownRows());
+    expect((await getOwn(null)).status).toBe(401);
+    expect((await getOwn("session-forged")).status).toBe(401);
+    expect((await getOwn("token-manan")).status).toBe(401);
+    expect((await postOwn("token-manan", "skip", {})).status).toBe(401);
+  });
+
+  it("shows a coach's client their own Guidance, which stays on", async () => {
+    mockDb = makeGuidanceDb(ownRows());
+    const r = await getOwn("session-ravi");
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(body.view).toMatchObject({ kind: "active", person: { isSelf: true }, activatedVia: "coach", canReturnToTracking: false, adjust: null });
+    expect(body.dashboard).toMatchObject({ timezone: TZ });
+    expect(body.dashboard.nextSteps).toBeTruthy();
+  });
+
+  it("takes the person from the session, never from the request", async () => {
+    const data = ownRows();
+    mockDb = makeGuidanceDb(data);
+    // Ravi's session naming Kamlesh still gets Ravi.
+    const r = await (await getOwn("session-ravi", `?type=adults&id=${KAMLESH}`)).json();
+    expect(r.view).toMatchObject({ kind: "active", activatedVia: "coach" });
+    // Kamlesh's session turning "Ravi's" Guidance off turns off Kamlesh's own.
+    const off = await postOwn("session-kamlesh", "off", { type: "gym", id: RAVI });
+    expect(await off.json()).toMatchObject({ ok: true, mode: "tracking" });
+    expect(data.nutrition_guidance.find((g) => g.id === "g1")).toMatchObject({ mode: "tracking" });
+    expect(data.nutrition_guidance.find((g) => g.id === "g2")).toMatchObject({ mode: "guidance" });
+  });
+
+  it("lets a family contact turn it off, and keeps a coach's client in Guidance", async () => {
+    const data = ownRows();
+    mockDb = makeGuidanceDb(data);
+    expect(await (await postOwn("session-ravi", "off", {})).json()).toMatchObject({ ok: false });
+    expect(data.nutrition_guidance.find((g) => g.id === "g2")).toMatchObject({ mode: "guidance" });
+
+    expect(await (await postOwn("session-kamlesh", "off", {})).json()).toMatchObject({ ok: true, mode: "tracking" });
+    const after = await (await getOwn("session-kamlesh")).json();
+    expect(after.view.kind).toBe("setup");
+    expect(after.dashboard).toBeNull();
+  });
+
+  it("offers no setup or target changes on this path", async () => {
+    mockDb = makeGuidanceDb(ownRows());
+    for (const op of ["propose", "confirm", "adjust", "delete-everything"]) {
+      expect((await postOwn("session-ravi", op, {})).status).toBe(404);
+    }
   });
 });

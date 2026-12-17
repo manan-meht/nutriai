@@ -1,18 +1,23 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
+import { GuidanceScreen } from '@/components/guidance/guidance-screen';
+import { OwnGuidanceHeader, OwnSharingCard } from '@/components/guidance/own-guidance-chrome';
+import { GuidanceRefreshProvider, guidanceActionsFor, useGuidanceData } from '@/components/guidance/use-guidance';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { ActivityHeatmap } from '@/components/activity-heatmap';
 import { MacronutrientSummary } from '@/components/macronutrient-summary';
 import { DateRangeSelector } from '@/components/date-range-selector';
+import { GM } from '@/constants/guidance-theme';
 import { Spacing, MaxContentWidth } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { endUserApi, EndUserApiError } from '@/lib/end-user-api';
 import { clearEndUserSession, getStoredEndUserContact } from '@/lib/end-user-session';
+import type { GuidanceSubject } from '@/lib/guidance-types';
 import {
   DEFAULT_DASHBOARD_DATE_RANGE,
   filterByDateRange,
@@ -63,6 +68,12 @@ interface DashboardData {
 // left out here rather than wired to the wrong auth. Everything else
 // (macro summary, activity heatmap, recent meals) works the same way
 // regardless of auth mechanism.
+//
+// When Nutrition Guidance is on for them (a coach client's coach, or their
+// family caregiver, turned it on), the Guidance screen replaces the
+// tracking content, as it does on the account holder's screens. Its
+// requests go with this screen's own session token (api.getGuidance's
+// `self` subject, apps/mobile-api's /end-user/guidance).
 export default function EndUserDashboardScreen() {
   const theme = useTheme();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -70,6 +81,16 @@ export default function EndUserDashboardScreen() {
   const [error, setError] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<DashboardDateRange>(DEFAULT_DASHBOARD_DATE_RANGE);
   const [pausing, setPausing] = useState(false);
+
+  // Guidance, once the stored contact says who this is. The hook loads it
+  // when the subject is first set; later visits refresh it with the rest.
+  const [subject, setSubject] = useState<GuidanceSubject>();
+  const { data: guidance, refresh: refreshGuidance, failed: guidanceFailed } = useGuidanceData(subject);
+  const guidanceActions = useMemo(() => (subject ? guidanceActionsFor(subject) : undefined), [subject]);
+  const refreshGuidanceRef = useRef(refreshGuidance);
+  useEffect(() => {
+    refreshGuidanceRef.current = refreshGuidance;
+  }, [refreshGuidance]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -79,6 +100,10 @@ export default function EndUserDashboardScreen() {
         router.replace('/end-user/login');
         return;
       }
+      setSubject((prev) => (prev?.id === contact.contactId ? prev : { kind: 'self', id: contact.contactId }));
+      // A no-op on the first visit, before the subject is set: the hook
+      // loads it then.
+      refreshGuidanceRef.current();
       const result = await endUserApi.getDashboard();
       setData(result as unknown as DashboardData);
     } catch (err) {
@@ -122,7 +147,11 @@ export default function EndUserDashboardScreen() {
     }
   }
 
-  if (loading) {
+  // Until Guidance answers, show neither screen, so tracking never flashes
+  // up first and then swaps. A failed or slow answer shows tracking.
+  const guidanceLoading = !!subject && guidance === undefined && !guidanceFailed;
+
+  if (loading || (guidanceLoading && !error)) {
     return (
       <ThemedView style={styles.centerContainer}>
         <ActivityIndicator size="large" />
@@ -154,6 +183,35 @@ export default function EndUserDashboardScreen() {
     age: profile.age,
     gender: profile.gender,
   });
+
+  if (guidance?.view.kind === 'active' && guidance.dashboard) {
+    const view = guidance.view;
+    return (
+      <GuidanceRefreshProvider value={refreshGuidance}>
+        <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: GM.page }]}>
+          <GuidanceScreen
+            guidance={guidance.dashboard}
+            viewer={{ kind: 'self' }}
+            firstName={firstName}
+            actions={guidanceActions}
+            header={
+              <OwnGuidanceHeader
+                view={view}
+                onSignOut={handleSignOut}
+                onTurnOff={guidanceActions?.turnOff}
+                onChanged={refreshGuidance}
+              />
+            }
+            footer={
+              <OwnSharingCard accessList={accessList} isPaused={isPaused} pausing={pausing} onTogglePause={handleTogglePause} />
+            }
+            // load() refreshes Guidance too.
+            onRefresh={load}
+          />
+        </SafeAreaView>
+      </GuidanceRefreshProvider>
+    );
+  }
 
   return (
     <ThemedView style={styles.container}>

@@ -14,8 +14,17 @@ import { NextResponse, type NextRequest } from "next/server";
 //   POST /adults/contacts/:id/guidance/:op      -> POST /api/mobile/guidance/:op
 //   (and the same under /gym/clients/:id/guidance)
 //
+// And for the tracked person themselves, signed in with a WhatsApp code
+// (their bearer is an end-user session token, which the web app checks):
+//
+//   GET  /end-user/guidance                     -> GET  /api/mobile/guidance/me/state
+//   POST /end-user/guidance/:op                 -> POST /api/mobile/guidance/me/:op
+//
 // Folded into the existing catch-all routes rather than new route files:
-// each route file costs fixed Worker bundle size in this app.
+// each route file costs fixed Worker bundle size in this app. The end-user
+// one has its own small file, since those catch-alls start by requiring an
+// account's Supabase token. The whole bundle was about 290 KB gzipped with
+// it (December 2026), far from any limit.
 
 const WEB_ORIGIN = () => (process.env.GUIDANCE_API_ORIGIN || "https://tistrahealth.com").replace(/\/$/, "");
 
@@ -25,10 +34,12 @@ export function guidancePath(path: string[], collection: "contacts" | "clients")
   return { contactId: path[1], op: path.slice(3) };
 }
 
-export async function forwardGuidance(
-  request: NextRequest,
-  target: { contactType: "adults" | "gym"; contactId: string; op: string[] }
-): Promise<Response> {
+/** Someone the caller tracks, by type and id; or `own`, the caller's own
+ * Guidance, for an end-user session (the web app takes the person from the
+ * session, so no id is sent). */
+export type GuidanceTarget = { contactType: "adults" | "gym"; contactId: string; op: string[] } | { own: true; op: string[] };
+
+export async function forwardGuidance(request: NextRequest, target: GuidanceTarget): Promise<Response> {
   const authorization = request.headers.get("authorization");
   if (!authorization) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   const headers = { authorization, "content-type": "application/json", accept: "application/json" };
@@ -37,8 +48,9 @@ export async function forwardGuidance(
   try {
     if (request.method === "GET") {
       if (target.op.length !== 0) return NextResponse.json({ error: "Not found" }, { status: 404 });
-      const qs = new URLSearchParams({ type: target.contactType, id: target.contactId });
-      upstream = await fetch(`${WEB_ORIGIN()}/api/mobile/guidance/state?${qs}`, { headers });
+      const state =
+        "own" in target ? "me/state" : `state?${new URLSearchParams({ type: target.contactType, id: target.contactId })}`;
+      upstream = await fetch(`${WEB_ORIGIN()}/api/mobile/guidance/${state}`, { headers });
     } else {
       if (target.op.length !== 1) return NextResponse.json({ error: "Not found" }, { status: 404 });
       let body: Record<string, unknown> = {};
@@ -48,10 +60,11 @@ export async function forwardGuidance(
       } catch {
         // An empty body is fine for ops that take no input ("off").
       }
-      upstream = await fetch(`${WEB_ORIGIN()}/api/mobile/guidance/${encodeURIComponent(target.op[0])}`, {
+      const op = encodeURIComponent(target.op[0]);
+      upstream = await fetch(`${WEB_ORIGIN()}/api/mobile/guidance/${"own" in target ? `me/${op}` : op}`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ ...body, type: target.contactType, id: target.contactId }),
+        body: JSON.stringify("own" in target ? body : { ...body, type: target.contactType, id: target.contactId }),
       });
     }
   } catch {
