@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { getEndUserSessionToken } from "./end-user-session";
 import type { GuidanceActionResult, GuidanceOp, GuidanceResponse, GuidanceSubject } from "./guidance-types";
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_MOBILE_API_URL!;
@@ -462,9 +463,27 @@ export interface FoodPreferenceSelections {
 // web app's src/app/api/mobile/guidance, see its lib/guidance-proxy.ts.
 
 function guidancePath(subject: GuidanceSubject): string {
+  if (subject.kind === "self") return "/end-user/guidance";
   return subject.kind === "gym"
     ? `/gym/clients/${encodeURIComponent(subject.id)}/guidance`
     : `/adults/contacts/${encodeURIComponent(subject.id)}/guidance`;
+}
+
+/** Someone's Guidance goes with the account's Supabase token; the person's
+ * own (`self`) with their end-user session token, from the WhatsApp code. */
+async function guidanceRequest<T>(subject: GuidanceSubject, path: string, init: RequestInit): Promise<T> {
+  if (subject.kind !== "self") return apiRequest<T>(path, init);
+  const token = await getEndUserSessionToken();
+  if (!token) throw new ApiError(401, "Not signed in");
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }));
+    throw new ApiError(res.status, body.error ?? res.statusText);
+  }
+  return res.json();
 }
 
 // ---- API calls ----
@@ -480,7 +499,7 @@ export const api = {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 10_000);
     try {
-      return await apiRequest<GuidanceResponse>(guidancePath(subject), { method: "GET", signal: controller.signal });
+      return await guidanceRequest<GuidanceResponse>(subject, guidancePath(subject), { method: "GET", signal: controller.signal });
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;
       throw err;
@@ -496,7 +515,7 @@ export const api = {
    * "try again". */
   guidanceAction: async (subject: GuidanceSubject, op: GuidanceOp, body: Record<string, unknown> = {}): Promise<GuidanceActionResult> => {
     try {
-      const result = await apiRequest<GuidanceActionResult>(`${guidancePath(subject)}/${op}`, {
+      const result = await guidanceRequest<GuidanceActionResult>(subject, `${guidancePath(subject)}/${op}`, {
         method: "POST",
         body: JSON.stringify(body),
       });

@@ -6,11 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GuidanceModeSwitch, isSwitchView } from '@/components/guidance/guidance-mode-switch';
 import { GuidanceSetupFrame, GuidanceSetupPanel } from '@/components/guidance/guidance-panel';
 import { GuidanceScreen } from '@/components/guidance/guidance-screen';
+import { OwnGuidanceHeader, OwnSharingCard } from '@/components/guidance/own-guidance-chrome';
 import type { GuidanceActions, GuidanceResult } from '@/components/guidance/use-guidance';
 import { GM } from '@/constants/guidance-theme';
 import { guidancePreviewProposal, guidancePreviewResponse, type GuidancePreviewScenario } from '@/lib/guidance-fixture';
 import { viewerFor } from '@/lib/guidance-format';
-import type { GuidanceActionResult } from '@/lib/guidance-types';
+import type { GuidanceActionResult, GuidanceResponse } from '@/lib/guidance-types';
 
 // DEVELOPMENT ONLY. Guidance mode's screens on SAMPLE data
 // (lib/guidance-fixture.ts), with no sign-in and no network, for checking
@@ -26,8 +27,20 @@ export default function GuidancePreviewRoute() {
   return <GuidancePreview />;
 }
 
-const SCENARIOS: Array<{ value: GuidancePreviewScenario; label: string }> = [
+/** "Code": the tracked person's own dashboard, signed in with a WhatsApp
+ * code (app/end-user/dashboard.tsx), as a coach's client. */
+type Scenario = GuidancePreviewScenario | 'code';
+
+/** The self sample, as a coach's client sees it: set up by their coach,
+ * and staying on. */
+function asCoachClient(response: GuidanceResponse): GuidanceResponse {
+  const view = response.view;
+  return view.kind === 'active' ? { ...response, view: { ...view, activatedVia: 'coach', canReturnToTracking: false } } : response;
+}
+
+const SCENARIOS: Array<{ value: Scenario; label: string }> = [
   { value: 'self', label: 'Self' },
+  { value: 'code', label: 'Code' },
   { value: 'family', label: 'Family' },
   { value: 'coach', label: 'Coach' },
   { value: 'setup', label: 'Setup' },
@@ -53,13 +66,16 @@ const PREVIEW_ACTIONS: GuidanceActions = {
 
 function GuidancePreview() {
   const insets = useSafeAreaInsets();
-  const [scenario, setScenario] = useState<GuidancePreviewScenario>('self');
+  const [scenario, setScenario] = useState<Scenario>('self');
   const setupScroll = useRef<ScrollView>(null);
-  const data = useMemo(() => guidancePreviewResponse(scenario), [scenario]);
+  const data = useMemo(
+    () => (scenario === 'code' ? asCoachClient(guidancePreviewResponse('self')) : guidancePreviewResponse(scenario)),
+    [scenario]
+  );
   const viewer = viewerFor({
     fullName: 'Kamlesh Mehta',
     isCoach: scenario === 'coach',
-    relationshipType: scenario === 'self' ? 'self' : 'family_caregiver',
+    relationshipType: scenario === 'self' || scenario === 'code' ? 'self' : 'family_caregiver',
   });
 
   const post = (op: string, body: Record<string, unknown> = {}): Promise<GuidanceActionResult> =>
@@ -80,7 +96,20 @@ function GuidancePreview() {
     ) : null;
 
   let body;
-  if (data.view.kind === 'active' && data.dashboard) {
+  if (scenario === 'code' && data.view.kind === 'active' && data.dashboard) {
+    body = (
+      <GuidanceScreen
+        guidance={data.dashboard}
+        viewer={viewer}
+        firstName="Kamlesh"
+        actions={PREVIEW_ACTIONS}
+        header={<OwnGuidanceHeader view={data.view} onSignOut={() => {}} onTurnOff={ok} onChanged={() => {}} />}
+        footer={
+          <OwnSharingCard accessList={[{ label: 'Your coach, Manan' }]} isPaused={false} pausing={false} onTogglePause={() => {}} />
+        }
+      />
+    );
+  } else if (data.view.kind === 'active' && data.dashboard) {
     body = (
       <GuidanceScreen
         guidance={data.dashboard}

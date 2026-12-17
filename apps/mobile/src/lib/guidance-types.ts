@@ -464,8 +464,12 @@ export interface GuidanceDashboard {
 
 // ─── The app's own request shapes ───────────────────────────────────────────
 
-/** Who the Guidance request is about: a family contact or a coach client. */
-export type GuidanceSubject = { kind: 'adults'; id: string } | { kind: 'gym'; id: string };
+/** Who the Guidance request is about: a family contact or a coach client,
+ * for the account that tracks them; or `self`, the person themselves on the
+ * dashboard they signed in to with a WhatsApp code. For `self` the id is
+ * their own contact id, which only keys the state on the phone: the server
+ * takes the person from the session. */
+export type GuidanceSubject = { kind: 'adults'; id: string } | { kind: 'gym'; id: string } | { kind: 'self'; id: string };
 
 /** GET .../guidance. A 404 (not found, or not this viewer's to see) arrives
  * as null from api.getGuidance. */

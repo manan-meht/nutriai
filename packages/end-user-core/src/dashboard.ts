@@ -108,8 +108,11 @@ export interface EndUserDashboardData {
 
 const ADULTS_PROFILE_COLUMNS =
   "id, full_name, whatsapp_number, relationship, relationship_type, timezone, weight_kg, height_cm, age, gender, primary_nutrition_goal, date_of_birth, metabolic_equation_sex, activity_level, resistance_training_status, daily_movement_level, weekly_moderate_activity, strength_exercise_frequency, derived_activity_level, target_weight_kg, tracked_biomarkers, invite_accepted_at";
+// gym_clients has no tracked_biomarkers column. Asking for one fails the
+// whole select, and a coach client's own dashboard then had no profile at
+// all: "Hi, there" and default targets.
 const GYM_PROFILE_COLUMNS =
-  "id, full_name, whatsapp_number, weight_kg, height_cm, age, gender, primary_nutrition_goal, date_of_birth, metabolic_equation_sex, activity_level, resistance_training_status, daily_movement_level, weekly_moderate_activity, strength_exercise_frequency, derived_activity_level, target_weight_kg, tracked_biomarkers";
+  "id, full_name, whatsapp_number, weight_kg, height_cm, age, gender, primary_nutrition_goal, date_of_birth, metabolic_equation_sex, activity_level, resistance_training_status, daily_movement_level, weekly_moderate_activity, strength_exercise_frequency, derived_activity_level, target_weight_kg";
 
 /** Fetches the full profile + meal history for a tracked contact, keyed by
  * the contact's own id (not the caregiver/coach's) — same fetch shape as

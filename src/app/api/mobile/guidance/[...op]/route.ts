@@ -1,3 +1,4 @@
+import { validateEndUserSessionToken } from "@nutriai/end-user-core";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -36,11 +37,24 @@ import { createServiceClient } from "@/lib/supabase/server";
 //   POST <op>  { type, id, ...input }             propose, confirm, off,
 //        adjust, plan, cancel-plan, confirm-plan, skip, habit, clarify,
 //        supplement-add, supplement-taken, supplement-stop
+//
+// The tracked person themselves, signed in to the app with a WhatsApp code
+// rather than an account, reaches their own Guidance under me/. Their
+// bearer is an end-user session token (end_user_sessions, the same one the
+// app's /end-user/dashboard uses), and the person is the session's, never
+// one named in the request:
+//
+//   GET  me/state
+//   POST me/<op>  { ...input }   the day-to-day ops and off. Not propose,
+//        confirm or adjust: the app offers no setup on that screen, and a
+//        coach client's numbers are their coach's to set.
 
 export const dynamic = "force-dynamic";
 
+const bearer = (request: NextRequest) => request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
+
 async function caller(request: NextRequest): Promise<string | null> {
-  const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const token = bearer(request);
   if (!token) return null;
   const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     global: { headers: { Authorization: `Bearer ${token}` } },
@@ -48,6 +62,19 @@ async function caller(request: NextRequest): Promise<string | null> {
   });
   const { data, error } = await supabase.auth.getUser(token);
   return error || !data.user ? null : data.user.id;
+}
+
+/** The tracked person, from an end-user session token. */
+async function endUserCaller(request: NextRequest): Promise<(GuidanceRequest & { contactId: string }) | null> {
+  const token = bearer(request);
+  if (!token) return null;
+  const session = await validateEndUserSessionToken(createServiceClient(), token);
+  if (!session || (session.contactType !== "adults" && session.contactType !== "gym")) return null;
+  return {
+    actor: { kind: "end_user_session", contactId: session.contactId },
+    contactType: session.contactType,
+    contactId: session.contactId,
+  };
 }
 
 function contactTypeOf(value: unknown): GuidanceContactType | null {
@@ -58,6 +85,7 @@ const json = (body: unknown, status = 200) => NextResponse.json(body, { status, 
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ op: string[] }> }) {
   const { op } = await params;
+  if (op.join("/") === "me/state") return getOwnState(request);
   if (op.join("/") !== "state") return json({ error: "not_found" }, 404);
   const profileId = await caller(request);
   if (!profileId) return json({ error: "unauthorized" }, 401);
@@ -72,6 +100,17 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const view = await loadGuidanceView(db, { contactId, contactType, actor });
   if (view.kind === "not_found") return json({ error: "not_found" }, 404);
   const dashboard = view.kind === "active" ? await loadGuidanceDashboard(db, { contactId, contactType }) : null;
+  return json({ view, dashboard });
+}
+
+async function getOwnState(request: NextRequest) {
+  const own = await endUserCaller(request);
+  if (!own) return json({ error: "unauthorized" }, 401);
+  const db = createServiceClient();
+  const view = await loadGuidanceView(db, { contactId: own.contactId, contactType: own.contactType, actor: own.actor });
+  if (view.kind === "not_found") return json({ error: "not_found" }, 404);
+  const dashboard =
+    view.kind === "active" ? await loadGuidanceDashboard(db, { contactId: own.contactId, contactType: own.contactType }) : null;
   return json({ view, dashboard });
 }
 
@@ -93,19 +132,47 @@ const OPS: Record<string, Handler> = {
   "supplement-stop": (db, r, id, b) => stopSupplementRequest(db, r, id, b.scheduleId),
 };
 
+/** What the tracked person may do from their own code-signed-in screen. */
+const OWN_OPS = new Set([
+  "off",
+  "plan",
+  "cancel-plan",
+  "confirm-plan",
+  "skip",
+  "habit",
+  "clarify",
+  "supplement-add",
+  "supplement-taken",
+  "supplement-stop",
+]);
+
+async function readBody(request: NextRequest): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed = await request.json();
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(request: NextRequest, { params }: { params: Promise<{ op: string[] }> }) {
   const { op } = await params;
+  if (op.length === 2 && op[0] === "me") {
+    const handler = OWN_OPS.has(op[1]) ? OPS[op[1]] : undefined;
+    if (!handler) return json({ error: "not_found" }, 404);
+    const own = await endUserCaller(request);
+    if (!own) return json({ error: "unauthorized" }, 401);
+    const body = await readBody(request);
+    if (!body) return json({ error: "bad_request" }, 400);
+    const { contactId, ...ownRequest } = own;
+    return json(await handler(createServiceClient(), ownRequest, contactId, body));
+  }
   const handler = OPS[op.join("/")];
   if (!handler) return json({ error: "not_found" }, 404);
   const profileId = await caller(request);
   if (!profileId) return json({ error: "unauthorized" }, 401);
-  let body: Record<string, unknown>;
-  try {
-    const parsed = await request.json();
-    body = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return json({ error: "bad_request" }, 400);
-  }
+  const body = await readBody(request);
+  if (!body) return json({ error: "bad_request" }, 400);
   const contactType = contactTypeOf(body.type);
   if (!contactType || typeof body.id !== "string") return json({ error: "bad_request" }, 400);
   const result = await handler(createServiceClient(), { actor: { kind: "caregiver", profileId }, contactType }, body.id, body);
