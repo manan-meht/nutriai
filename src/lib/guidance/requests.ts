@@ -139,7 +139,7 @@ contactId: string,
   optionId: unknown
 ): Promise<DailyActionResult<{ planId: string }>> {
   if (typeof contactId !== "string" || typeof optionId !== "string") return NOT_FOUND;
-  const dashboard = await loadGuidanceDashboard(db, { contactId, contactType: request.contactType });
+  const dashboard = await loadGuidanceDashboard(db, { contactId, contactType: request.contactType, photos: false });
   const next = dashboard?.nextSteps?.nextMeal;
   const option = next?.suggestions.kind === "options" ? next.suggestions.options.find((o) => o.id === optionId) : undefined;
   if (!next || !option) return CHANGED;
@@ -188,7 +188,7 @@ export async function chooseHabitRequest(
 contactId: string, input: unknown): Promise<HabitActionResult> {
   if (typeof contactId !== "string") return NOT_FOUND;
   const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const dashboard = await loadGuidanceDashboard(db, { contactId, contactType: request.contactType });
+  const dashboard = await loadGuidanceDashboard(db, { contactId, contactType: request.contactType, photos: false });
   const habit = dashboard?.nextSteps?.habit;
   if (!habit) return { ok: false, kind: "invalid", message: "Guidance isn't on for this person." };
   const variant = raw.variant === "easier" ? "easier" : "standard";

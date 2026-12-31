@@ -58,6 +58,37 @@ export async function resolveSignedMealPhotoUrls(
   return Promise.all(values.map((v) => resolveSignedMealPhotoUrl(admin, v, expiresInSeconds)));
 }
 
+/** Paths signed per request by signMealPhotoBatch. */
+const SIGN_BATCH_SIZE = 100;
+
+/** Signs many meal photos with one storage request per 100, for callers
+ * that hold a long history: resolveSignedMealPhotoUrls makes one request
+ * per photo, and a Worker may only make so many per page. Same contract:
+ * one entry per input, in order, never throws, and null for a value that
+ * is empty, missing from storage, or failed to sign. */
+export async function signMealPhotoBatch(
+  admin: SupabaseClient,
+  values: Array<string | null | undefined>,
+  expiresInSeconds = 3600
+): Promise<Array<string | null>> {
+  const paths = [...new Set(values.filter((v): v is string => !!v).map(extractMealPhotoPath))];
+  const batches: string[][] = [];
+  for (let i = 0; i < paths.length; i += SIGN_BATCH_SIZE) batches.push(paths.slice(i, i + SIGN_BATCH_SIZE));
+
+  const signed = new Map<string, string>();
+  await Promise.all(
+    batches.map(async (batch) => {
+      try {
+        const { data } = await admin.storage.from(MEAL_PHOTOS_BUCKET).createSignedUrls(batch, expiresInSeconds);
+        for (const item of data ?? []) if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
+      } catch {
+        // These meals show without their photos.
+      }
+    })
+  );
+  return values.map((v) => (v ? (signed.get(extractMealPhotoPath(v)) ?? null) : null));
+}
+
 export const CONTACT_AVATARS_BUCKET = "contact-avatars";
 
 /** Turns a stored adults_contacts.photo_url value (always a bare storage

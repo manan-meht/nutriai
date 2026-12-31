@@ -11,6 +11,7 @@ import type { GuidanceDashboard, GuidanceMealRow } from "@/lib/guidance/view";
 
 import { GuidanceNextMeal } from "./GuidanceNextMeal";
 import { HabitTodayCard } from "./GuidanceHabitCards";
+import { MealPhoto, useFreshPhotoLinks } from "./MealPhoto";
 import { useGuidanceAction } from "./use-guidance-action";
 import {
   Arrow,
@@ -55,26 +56,30 @@ function greeting(guidance: GuidanceDashboard, viewer: GuidanceViewer, firstName
   return { title: `Good ${part}, ${firstName}`, subtitle: "Let's make your next meal count." };
 }
 
+/** What was in a meal, beside its photo when it has one. */
 export function MealDetail({ meal }: { meal: GuidanceMealRow }) {
   const values = mealValues(meal);
   return (
-    <div className="space-y-2">
-      {meal.foods.length > 0 && (
-        <ul className="space-y-0.5 text-sm text-[var(--gm-text-secondary)]">
-          {meal.foods.map((f, i) => (
-            <li key={i}>
-              {f.name}
-              {f.quantity ? <span className="text-[var(--gm-text-muted)]"> · {f.quantity}</span> : null}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-sm tabular-nums text-[var(--gm-text)]">
-        {NUTRIENTS.map(({ key }) => {
-          const v = values[key];
-          return `${labelOf(key)} ${v == null ? "unknown" : `${estimate(v, key)}${key === "calories" ? " kcal" : " g"}`}`;
-        }).join(" · ")}
-      </p>
+    <div className="flex items-start gap-3">
+      <MealPhoto url={meal.photoUrl} label={mealLabel(meal.mealType)} />
+      <div className="min-w-0 flex-1 space-y-2">
+        {meal.foods.length > 0 && (
+          <ul className="space-y-0.5 text-sm text-[var(--gm-text-secondary)]">
+            {meal.foods.map((f, i) => (
+              <li key={i}>
+                {f.name}
+                {f.quantity ? <span className="text-[var(--gm-text-muted)]"> · {f.quantity}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-sm tabular-nums text-[var(--gm-text)]">
+          {NUTRIENTS.map(({ key }) => {
+            const v = values[key];
+            return `${labelOf(key)} ${v == null ? "unknown" : `${estimate(v, key)}${key === "calories" ? " kcal" : " g"}`}`;
+          }).join(" · ")}
+        </p>
+      </div>
     </div>
   );
 }
@@ -195,6 +200,7 @@ function TodaySoFar({ guidance, actions }: { guidance: GuidanceDashboard; action
 
 function RecentMeal({ guidance }: { guidance: GuidanceDashboard }) {
   const [open, setOpen] = useState(false);
+  useFreshPhotoLinks(open ? 1 : 0, guidance.generatedAt);
   const meal = guidance.meals[0];
   if (!meal) return null;
   const values = mealValues(meal);
@@ -226,7 +232,9 @@ function RecentMeal({ guidance }: { guidance: GuidanceDashboard }) {
       {open && (
         <div className="mt-4 border-t border-[var(--gm-border)] pt-4">
           <MealDetail meal={meal} />
-          <p className="mt-2 text-xs text-[var(--gm-text-muted)]">Estimated from the photo; portions are approximate.</p>
+          <p className="mt-2 text-xs text-[var(--gm-text-muted)]">
+            {meal.photoUrl ? "Estimated from the photo; portions are approximate." : "These are estimates; portions are approximate."}
+          </p>
         </div>
       )}
     </section>

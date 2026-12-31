@@ -435,6 +435,8 @@ export type GuidanceView =
 export interface GuidanceMealRow extends ConfirmedMealRow {
   mealType: string | null;
   foods: Array<{ name: string; quantity: string | null }>;
+  /** A signed link to the meal's photo, good for an hour. Null when it has none. */
+  photoUrl?: string | null;
 }
 
 export interface GuidanceDashboard {
