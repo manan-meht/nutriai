@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ClientDetails } from "@/app/(gym)/gym/dashboard/actions";
 import { BiomarkerSection } from "./BiomarkerSection";
@@ -26,6 +27,7 @@ export function ClientDashboard({
   guidanceSwitch,
   guidanceCanTurnOff,
   guidanceHref,
+  guidanceFooter,
   guidanceSetup,
 }: ClientDetails & {
   /** Nutrition Guidance, when it's in effect — see ProfileDashboard. */
@@ -34,6 +36,7 @@ export function ClientDashboard({
   guidanceSwitch?: { setupHref: string; personName?: string };
   guidanceCanTurnOff?: boolean;
   guidanceHref?: string;
+  guidanceFooter?: ReactNode;
   guidanceSetup?: { href: string; personName: string };
 }) {
   const router = useRouter();
@@ -47,6 +50,7 @@ export function ClientDashboard({
       guidanceSwitch={guidanceSwitch}
       guidanceCanTurnOff={guidanceCanTurnOff}
       guidanceHref={guidanceHref}
+      guidanceFooter={guidanceFooter}
       guidanceSetup={guidanceSetup}
       backHref="/gym/dashboard"
       theme={COACH_THEME}

@@ -140,6 +140,7 @@ export function GuidanceScreen({
   manageHref,
   onEditDetails,
   notice,
+  footer,
   actions,
   onSignOut,
   canTurnOff = false,
@@ -153,6 +154,9 @@ export function GuidanceScreen({
   onEditDetails?: () => void;
   /** Shown above the tabs' content, e.g. the WhatsApp invite. */
   notice?: ReactNode;
+  /** Below the tabs' content, on both tabs: settings that belong to the
+   * page rather than to Guidance, such as sharing an access code. */
+  footer?: ReactNode;
   /** Plan, skip and habit actions, bound to this person on the server.
    * Absent for a read-only view. */
   actions?: GuidanceActions;
@@ -281,6 +285,7 @@ export function GuidanceScreen({
             />
           )}
         </div>
+        {footer && <div className="mt-8">{footer}</div>}
       </main>
 
       {/* On a phone, logging is the one always-reachable action. */}

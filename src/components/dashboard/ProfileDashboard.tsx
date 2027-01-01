@@ -128,6 +128,8 @@ export interface ProfileDashboardProps {
   guidanceSwitch?: { setupHref: string; personName?: string };
   /** Whether this viewer may switch Guidance off from its header. */
   guidanceCanTurnOff?: boolean;
+  /** Below Guidance's tabs, such as the access code card. */
+  guidanceFooter?: ReactNode;
 }
 
 const REACTION_EMOJIS = ["👍", "🎉", "❤️"] as const;
@@ -150,6 +152,7 @@ export function ProfileDashboard({
   onSignOut,
   guidanceSwitch,
   guidanceCanTurnOff,
+  guidanceFooter,
 }: ProfileDashboardProps) {
   const { profile, meals, workouts, biomarkers } = data;
   const [showEdit, setShowEdit] = useState(false);
@@ -305,6 +308,7 @@ export function ProfileDashboard({
           actions={guidanceActions}
           onSignOut={onSignOut}
           canTurnOff={guidanceCanTurnOff}
+          footer={guidanceFooter}
           notice={
             showInvite && invite ? (
               <InviteCard

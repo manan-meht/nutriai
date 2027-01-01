@@ -25,6 +25,18 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
     loadGuidanceDashboard(createServiceClient(), { contactId }),
   ]);
   const isSelf = details.contact.relationshipType === "self";
+  // Never shown for a "self" contact — there's no separate person to share
+  // a view-only link with; the caregiver's own login already is that view.
+  const accessCodeCard = isSelf ? null : (
+    <AccessCodeCard
+      personName={details.contact.fullName}
+      onGenerate={generateAccessCodeAction.bind(null, contactId)}
+      onRegenerate={regenerateAccessCodeAction.bind(null, contactId)}
+      onRevoke={revokeAccessCodeAction.bind(null, contactId)}
+      dm
+      guidance={!!guidance}
+    />
+  );
 
   return (
     <>
@@ -42,6 +54,7 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
             : undefined
         }
         guidanceHref={`/adults/dashboard/contacts/${contactId}/guidance`}
+        guidanceFooter={accessCodeCard}
       />
       {/* Full-width dark background — a max-w-3xl div alone only colors its
           own constrained column, leaving the page's default white body
@@ -69,18 +82,8 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
         {!dietaryProfile.last_updated_at && (
           <FoodPreferencesEditor contactId={contactId} initialProfile={dietaryProfile} />
         )}
-        {/* Never shown for a "self" contact — there's no separate person to
-            share a view-only link with; the caregiver's own login already
-            is that view. */}
-        {!isSelf && (
-          <AccessCodeCard
-            personName={details.contact.fullName}
-            onGenerate={generateAccessCodeAction.bind(null, contactId)}
-            onRegenerate={regenerateAccessCodeAction.bind(null, contactId)}
-            onRevoke={revokeAccessCodeAction.bind(null, contactId)}
-            dm
-          />
-        )}
+        {/* In Guidance, the Guidance screen carries it (guidanceFooter). */}
+        {!guidance && accessCodeCard}
       </div>
       </div>
     </>

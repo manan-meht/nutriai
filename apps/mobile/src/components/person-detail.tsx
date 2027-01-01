@@ -338,6 +338,11 @@ export function PersonDetail({
           actions={guidanceActions}
           header={guidanceSwitch('guidance')}
           notice={inviteBanner}
+          footer={
+            accessCode && person.relationshipType !== 'self' ? (
+              <AccessCodeCard personName={person.fullName} {...accessCode} guidance />
+            ) : undefined
+          }
           onRefresh={refreshGuidance}
         />
       </GuidanceRefreshProvider>

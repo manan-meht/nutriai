@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 interface AccessCodeResult {
   code: string;
@@ -19,6 +19,43 @@ interface AccessCodeCardProps {
    * (matching ProfileDashboardTheme.enableDarkMode); the gym client page
    * doesn't, so this card stays exactly as it looked there. */
   dm?: boolean;
+  /** Inside the Guidance screen: its charcoal and lavender tokens. */
+  guidance?: boolean;
+}
+
+/** Class names for each part of the card, by where it's shown. */
+function looks(dm: boolean, guidance: boolean) {
+  if (guidance) {
+    const outline =
+      "rounded-lg border py-2 text-sm hover:bg-[var(--gm-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gm-accent)] disabled:opacity-50";
+    return {
+      card: "rounded-2xl border border-[var(--gm-border)] bg-[var(--gm-card)]",
+      toggle: "rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--gm-accent)]",
+      title: "text-[var(--gm-text)]",
+      chevron: "text-[var(--gm-text-secondary)]",
+      body: "text-[var(--gm-text-secondary)]",
+      fine: "text-[var(--gm-text-muted)]",
+      select: "border-[var(--gm-border-strong)] bg-[var(--gm-raised)] text-[var(--gm-text)]",
+      primary: "bg-[var(--gm-accent)] text-[var(--gm-on-accent)] hover:bg-[var(--gm-accent-hover)]",
+      button: `${outline} border-[var(--gm-border-strong)] text-[var(--gm-text)]`,
+      danger: `${outline} border-[var(--gm-border-strong)] text-[var(--gm-error-text)]`,
+      error: "text-[var(--gm-error-text)]",
+    };
+  }
+  const when = (classes: string) => (dm ? ` ${classes}` : "");
+  return {
+    card: `rounded-xl border border-gray-200${when("dark:border-white/10 dark:bg-[var(--color-dashboard-dark-card)]")}`,
+    toggle: "",
+    title: `text-gray-900${when("dark:text-white")}`,
+    chevron: `text-gray-400${when("dark:text-gray-500")}`,
+    body: `text-gray-500${when("dark:text-gray-400")}`,
+    fine: `text-gray-400${when("dark:text-gray-500")}`,
+    select: `border-gray-200${when("dark:border-white/10 dark:bg-white/5 dark:text-white")}`,
+    primary: "bg-[var(--color-dashboard-primary)] text-white",
+    button: `rounded-lg border border-gray-200 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50${when("dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5")}`,
+    danger: `rounded-lg border border-red-200 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50${when("dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10")}`,
+    error: `text-red-600${when("dark:text-red-400")}`,
+  };
 }
 
 /** Built from `personName` alone (never passed in as a function prop) —
@@ -39,7 +76,9 @@ function buildWhatsAppMessage(personName: string, formattedCode: string): string
  * sent anywhere except the copy-to-clipboard/WhatsApp-message actions the
  * person explicitly clicks — never logged (see the server actions this
  * calls, which only ever return it once at generation time). */
-export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke, dm }: AccessCodeCardProps) {
+export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke, dm, guidance }: AccessCodeCardProps) {
+  const look = looks(!!dm, !!guidance);
+  const expiryId = useId();
   const [expanded, setExpanded] = useState(false);
   const [result, setResult] = useState<AccessCodeResult | null>(null);
   const [ttlHours, setTtlHours] = useState<1 | 24>(24);
@@ -74,17 +113,22 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
   }
 
   return (
-    <div className={`rounded-xl border border-gray-200 ${dm ? "dark:border-white/10 dark:bg-[var(--color-dashboard-dark-card)]" : ""}`}>
+    <div className={look.card}>
       <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        className="w-full flex items-center justify-between gap-3 p-5 text-left"
+        className={`w-full flex items-center justify-between gap-3 p-5 text-left ${look.toggle}`}
       >
-        <span className={`text-sm font-semibold text-gray-900 ${dm ? "dark:text-white" : ""}`}>
-          Allow {personName}
-          {" "}to see their data
+        <span>
+          <span className={`block text-sm font-semibold ${look.title}`}>
+            Allow {personName}
+            {" "}to see their data
+          </span>
+          {guidance && !expanded && <span className={`mt-0.5 block text-sm ${look.body}`}>Generate an access code to share with them</span>}
         </span>
         <svg
-          className={`w-4 h-4 text-gray-400 flex-shrink-0 transition-transform ${expanded ? "rotate-180" : ""} ${dm ? "dark:text-gray-500" : ""}`}
+          className={`w-4 h-4 flex-shrink-0 transition-transform ${expanded ? "rotate-180" : ""} ${look.chevron}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -100,7 +144,7 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
               gets silently dropped by Next's SWC compiler (confirmed via a
               direct render test: renders "NametextTextTextcan see..." with
               no gap), unlike Babel which preserves it. */}
-          <p className={`text-sm text-gray-500 mb-4 ${dm ? "dark:text-gray-400" : ""}`}>
+          <p className={`text-sm mb-4 ${look.body}`}>
             {personName}{" "}
             can see their own data on a private link — you&apos;ll need to send them a one-time code so they can
             open it. Generate a code below and share it with them.
@@ -109,11 +153,12 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
           {!result && (
             <>
               <div className="flex items-center gap-3 mb-4">
-                <label className={`text-xs text-gray-500 ${dm ? "dark:text-gray-400" : ""}`}>Expires in</label>
+                <label htmlFor={expiryId} className={`text-xs ${look.body}`}>Expires in</label>
                 <select
+                  id={expiryId}
                   value={ttlHours}
                   onChange={(e) => setTtlHours(Number(e.target.value) as 1 | 24)}
-                  className={`text-sm rounded-lg border border-gray-200 px-2 py-1.5 ${dm ? "dark:border-white/10 dark:bg-white/5 dark:text-white" : ""}`}
+                  className={`text-sm rounded-lg border px-2 py-1.5 ${look.select}`}
                 >
                   <option value={24}>24 hours</option>
                   <option value={1}>1 hour</option>
@@ -122,7 +167,7 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
               <button
                 onClick={() => run(onGenerate)}
                 disabled={loading}
-                className="w-full bg-[var(--color-dashboard-primary)] text-white font-semibold rounded-xl py-3 text-sm disabled:opacity-50"
+                className={`w-full font-semibold rounded-xl py-3 text-sm disabled:opacity-50 ${look.primary}`}
               >
                 {loading ? "Generating…" : "Generate access code"}
               </button>
@@ -132,8 +177,8 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
           {result && (
             <div className="space-y-3">
               <div className="text-center">
-                <p className={`text-2xl font-bold tracking-widest text-gray-900 ${dm ? "dark:text-white" : ""}`}>{result.formattedCode}</p>
-                <p className={`text-xs text-gray-400 mt-1 ${dm ? "dark:text-gray-500" : ""}`}>
+                <p className={`text-2xl font-bold tracking-widest ${look.title}`}>{result.formattedCode}</p>
+                <p className={`text-xs mt-1 ${look.fine}`}>
                   This code works once and expires {new Date(result.expiresAt).toLocaleString()}. Only share it with{" "}
                   {personName}.
                 </p>
@@ -141,13 +186,13 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => copyText(result.code, "code")}
-                  className={`rounded-lg border border-gray-200 py-2 text-sm text-gray-700 hover:bg-gray-50 ${dm ? "dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5" : ""}`}
+                  className={look.button}
                 >
                   {copied === "code" ? "Copied!" : "Copy code"}
                 </button>
                 <button
                   onClick={() => copyText(buildWhatsAppMessage(personName, result.formattedCode), "message")}
-                  className={`rounded-lg border border-gray-200 py-2 text-sm text-gray-700 hover:bg-gray-50 ${dm ? "dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5" : ""}`}
+                  className={look.button}
                 >
                   {copied === "message" ? "Copied!" : "Copy WhatsApp message"}
                 </button>
@@ -156,14 +201,14 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
                 <button
                   onClick={() => run(onRegenerate)}
                   disabled={loading}
-                  className={`rounded-lg border border-gray-200 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 ${dm ? "dark:border-white/10 dark:text-gray-300 dark:hover:bg-white/5" : ""}`}
+                  className={look.button}
                 >
                   Regenerate code
                 </button>
                 <button
                   onClick={handleRevoke}
                   disabled={loading}
-                  className={`rounded-lg border border-red-200 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 ${dm ? "dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10" : ""}`}
+                  className={look.danger}
                 >
                   Revoke code
                 </button>
@@ -171,7 +216,7 @@ export function AccessCodeCard({ personName, onGenerate, onRegenerate, onRevoke,
             </div>
           )}
 
-          {error && <p className={`text-sm text-red-600 mt-3 ${dm ? "dark:text-red-400" : ""}`}>{error}</p>}
+          {error && <p role="alert" className={`text-sm mt-3 ${look.error}`}>{error}</p>}
         </div>
       )}
     </div>
