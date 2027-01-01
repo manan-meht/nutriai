@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { updateClient, getClientDetails } from "@/app/(gym)/gym/dashboard/actions";
 import { FOOD_BALANCE_SCORE_ENABLED, isMealSpecificRecommendationsEnabledFor } from "@/lib/billing/feature-flags";
 import { mapMealLogToFoodBalanceInput, mapRowToFoodBalanceProfile, resolveMacroTargets } from "@/lib/food-balance/adapter";
+import { discretionarySharesForScore } from "@/lib/food-balance/food-quality";
 import { personalizeFoodBalanceRecommendations } from "@/lib/food-balance/personalize";
 import { getOrComputeDailyMealRecommendation } from "@/lib/food-balance/daily-meal-recommendation";
 import { NUTRIENT_TO_RECOMMENDATION_CATEGORY, RECOMMENDATION_CATEGORIES_MADE_REDUNDANT } from "@/lib/food-balance/meal-nutrient-recommendations";
@@ -143,7 +144,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     .limit(1)
     .maybeSingle();
 
-  const meals = details.meals.map((m) => mapMealLogToFoodBalanceInput(m));
+  const shares = await discretionarySharesForScore(details.meals.map((m) => m.id));
+  const meals = details.meals.map((m) => mapMealLogToFoodBalanceInput(m, { discretionaryShare: shares.get(m.id) }));
   const profile = profileRow ? mapRowToFoodBalanceProfile(profileRow) : undefined;
 
   const result = calculateFoodBalanceScore({

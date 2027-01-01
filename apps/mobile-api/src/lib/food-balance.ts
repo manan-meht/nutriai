@@ -68,7 +68,7 @@ interface MealLogLike {
   totalFiberMax: number;
 }
 
-export function mapMealLogToFoodBalanceInput(meal: MealLogLike): FoodBalanceMealInput {
+export function mapMealLogToFoodBalanceInput(meal: MealLogLike, discretionaryShare?: number): FoodBalanceMealInput {
   const classified = applyHumanCorrection(
     classifyMeal({ id: meal.id, loggedAt: meal.loggedAt, mealType: meal.mealType, foods: meal.foods, aiSummary: meal.aiSummary }),
     meal.humanCorrection
@@ -93,6 +93,7 @@ export function mapMealLogToFoodBalanceInput(meal: MealLogLike): FoodBalanceMeal
     preparationConfidence: 0.6,
     wholeFoods: meal.foods.map((f: any) => f.name?.toLowerCase().trim()).filter(Boolean),
     foodGroups: foodGroupsFrom(classified),
+    ...(discretionaryShare == null ? {} : { discretionaryShare }),
   };
 }
 

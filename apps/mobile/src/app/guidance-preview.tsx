@@ -4,12 +4,17 @@ import { Redirect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccessCodeCard } from '@/components/access-code-card';
+import { CoachFoodQuality } from '@/components/food-quality/coach-overview';
+import { FoodQualityCard } from '@/components/food-quality/food-quality-card';
 import { GuidanceModeSwitch, isSwitchView } from '@/components/guidance/guidance-mode-switch';
 import { GuidanceSetupFrame, GuidanceSetupPanel } from '@/components/guidance/guidance-panel';
 import { GuidanceScreen } from '@/components/guidance/guidance-screen';
 import { OwnGuidanceHeader, OwnSharingCard } from '@/components/guidance/own-guidance-chrome';
 import type { GuidanceActions, GuidanceResult } from '@/components/guidance/use-guidance';
+import { ThemedView } from '@/components/themed-view';
 import { GM } from '@/constants/guidance-theme';
+import type { FoodQualitySend } from '@/lib/food-quality';
+import { foodQualityPreviewOverview, foodQualityPreviewRange, foodQualityPreviewView } from '@/lib/food-quality-fixture';
 import { guidancePreviewProposal, guidancePreviewResponse, type GuidancePreviewScenario } from '@/lib/guidance-fixture';
 import { viewerFor } from '@/lib/guidance-format';
 import type { GuidanceActionResult, GuidanceResponse } from '@/lib/guidance-types';
@@ -67,6 +72,10 @@ const PREVIEW_ACTIONS: GuidanceActions = {
   stopSupplement: ok,
 };
 
+const sendFoodQuality: FoodQualitySend = (op, body) =>
+  later(op === 'fq-range' ? { ok: true, range: foodQualityPreviewRange(String(body?.from), String(body?.to)) } : { ok: true });
+const foodQualityProps = { send: sendFoodQuality, onChanged: () => {} };
+
 function GuidancePreview() {
   const insets = useSafeAreaInsets();
   const [scenario, setScenario] = useState<Scenario>('self');
@@ -98,6 +107,14 @@ function GuidancePreview() {
       />
     ) : null;
 
+  const foodQuality = (
+    <FoodQualityCard
+      {...foodQualityProps}
+      view={foodQualityPreviewView(scenario === 'coach' ? 'coach' : scenario === 'code' ? 'client' : 'self', { target: scenario === 'coach' ? 20 : 10 })}
+      tone="guidance"
+    />
+  );
+
   let body;
   if (scenario === 'code' && data.view.kind === 'active' && data.dashboard) {
     body = (
@@ -110,6 +127,7 @@ function GuidancePreview() {
         footer={
           <OwnSharingCard accessList={[{ label: 'Your coach, Manan' }]} isPaused={false} pausing={false} onTogglePause={() => {}} />
         }
+        foodQuality={foodQuality}
       />
     );
   } else if (data.view.kind === 'active' && data.dashboard) {
@@ -125,6 +143,7 @@ function GuidancePreview() {
             <AccessCodeCard personName="Kamlesh Mehta" onGenerate={sampleCode} onRegenerate={sampleCode} onRevoke={() => later({ ok: true })} guidance />
           )
         }
+        foodQuality={foodQuality}
       />
     );
   } else if (scenario === 'setup') {
@@ -140,12 +159,18 @@ function GuidancePreview() {
     );
   } else {
     body = (
-      <ScrollView style={{ flex: 1, backgroundColor: '#FFFFFF' }} contentContainerStyle={{ padding: 16, gap: 16 }}>
-        {switchRow('tracking')}
-        <Text style={{ color: '#60646C', fontSize: 14 }}>
-          The ordinary tracking screen would follow here. This is the switch as it leads that screen.
-        </Text>
-      </ScrollView>
+      <ThemedView style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }} automaticallyAdjustKeyboardInsets>
+          {switchRow('tracking')}
+          <Text style={{ color: '#60646C', fontSize: 14 }}>
+            The ordinary tracking screen would follow here. This is the switch as it leads that screen, then Food Quality as it shows
+            there: on, not set up yet, and a coach&apos;s client list.
+          </Text>
+          <FoodQualityCard {...foodQualityProps} view={foodQualityPreviewView('self')} tone="tracking" />
+          <FoodQualityCard {...foodQualityProps} view={foodQualityPreviewView('self', { off: true })} tone="tracking" />
+          <CoachFoodQuality {...foodQualityProps} overview={foodQualityPreviewOverview} onOpenClient={() => {}} />
+        </ScrollView>
+      </ThemedView>
     );
   }
 

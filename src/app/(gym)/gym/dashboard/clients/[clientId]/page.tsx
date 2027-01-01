@@ -4,6 +4,8 @@ import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getClientDetails, generateClientAccessCodeAction, regenerateClientAccessCodeAction, revokeClientAccessCodeAction } from "../../actions";
 import { ClientDashboard } from "@/components/gym/dashboard/ClientDashboard";
 import { AccessCodeCard } from "@/components/shared/dashboard/AccessCodeCard";
+import { FoodQualitySection } from "@/components/food-quality/FoodQualitySection";
+import { foodQualityForPage } from "@/lib/food-quality/view";
 import { guidanceActionsFor } from "@/lib/guidance/bound-actions";
 import { loadGuidanceDashboard, loadGuidanceEntry } from "@/lib/guidance/view";
 
@@ -18,9 +20,10 @@ export default async function ClientPage({ params }: { params: Promise<{ clientI
   // getClientDetails returning a client is the ownership check (trainer_id),
   // so the entry, which carries only the mode, is safe to load for it.
   const guidanceHref = `/gym/dashboard/clients/${clientId}/guidance`;
-  const [guidanceEntry, guidance] = await Promise.all([
+  const [guidanceEntry, guidance, foodQuality] = await Promise.all([
     loadGuidanceEntry(createServiceClient(), clientId, "gym"),
     loadGuidanceDashboard(createServiceClient(), { contactId: clientId, contactType: "gym" }),
+    foodQualityForPage(createServiceClient(), { contactId: clientId, contactType: "gym", actor: { kind: "caregiver", profileId: user.id } }),
   ]);
 
   const accessCodeCard = (
@@ -41,6 +44,7 @@ export default async function ClientPage({ params }: { params: Promise<{ clientI
         guidanceActions={guidance ? guidanceActionsFor("coach", clientId) : undefined}
         guidanceHref={guidanceHref}
         guidanceFooter={accessCodeCard}
+        foodQuality={foodQuality && <FoodQualitySection view={foodQuality} target={{ surface: "coach", contactId: clientId }} />}
         // Coach clients only have Guidance, so until it's set up, setting it
         // up leads the page. Shown only where Guidance is offered at all.
         guidanceSetup={

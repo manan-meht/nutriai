@@ -143,6 +143,7 @@ export function GuidanceScreen({
   onEditDetails,
   notice,
   footer,
+  foodQuality,
   actions,
   onSignOut,
   canTurnOff = false,
@@ -159,6 +160,8 @@ export function GuidanceScreen({
   /** Below the tabs' content, on both tabs: settings that belong to the
    * page rather than to Guidance, such as sharing an access code. */
   footer?: ReactNode;
+  /** The Food Quality card, on the Progress tab. */
+  foodQuality?: ReactNode;
   /** Plan, skip and habit actions, bound to this person on the server.
    * Absent for a read-only view. */
   actions?: GuidanceActions;
@@ -182,6 +185,16 @@ export function GuidanceScreen({
     setTab(next);
     tabRefs.current[next]?.focus();
   }
+
+  // The coach's Food Quality table links straight to the card.
+  useEffect(() => {
+    if (window.location.hash !== "#food-quality") return;
+    const frame = requestAnimationFrame(() => {
+      setTab("progress");
+      requestAnimationFrame(() => document.getElementById("food-quality")?.scrollIntoView({ block: "start" }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   function showHistory() {
     setTab("progress");
@@ -289,6 +302,7 @@ export function GuidanceScreen({
               detailsOpen={detailsOpen}
               onDetailsToggle={setDetailsOpen}
               actions={actions}
+              foodQuality={foodQuality}
             />
           )}
         </div>

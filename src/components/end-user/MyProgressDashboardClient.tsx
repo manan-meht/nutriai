@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useRouter } from "next/navigation";
 import { pauseSharingHint } from "@nutriai/dashboard-core";
 import type { EndUserDashboard } from "@/lib/end-user/dashboard-service";
@@ -34,6 +34,7 @@ export function MyProgressDashboardClient({
   guidanceActions,
   guidanceSwitch,
   guidanceCanTurnOff,
+  foodQuality,
 }: {
   dashboard: EndUserDashboard;
   /** Set only when the Guidance entry should show (see isGuidanceEntryVisible). */
@@ -43,6 +44,7 @@ export function MyProgressDashboardClient({
   guidanceActions?: GuidanceActions;
   guidanceSwitch?: { setupHref: string; personName?: string };
   guidanceCanTurnOff?: boolean;
+  foodQuality?: ReactNode;
 }) {
   const router = useRouter();
   const [paused, setPaused] = useState(dashboard.isPaused);
@@ -110,6 +112,7 @@ export function MyProgressDashboardClient({
         guidanceSwitch={guidanceMode === "tracking" ? { setupHref: "/my-progress/guidance" } : guidanceSwitch}
         guidanceCanTurnOff={guidanceCanTurnOff ?? true}
         onSignOut={handleSignOut}
+        foodQuality={foodQuality}
         guidanceHref="/my-progress/guidance"
         // No self-service profile-edit UI exists yet for the end-user OTP
         // session (unlike EditContactModal/EditClientModal for

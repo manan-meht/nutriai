@@ -34,6 +34,7 @@ import { pruneDeadPushTokens } from "@/lib/notifications/push";
 import { analysisHasFoodContent } from "@/lib/ai/meal-content";
 import { GUIDANCE_ENABLED } from "@/lib/billing/feature-flags";
 import { loadReleaseState } from "@/lib/guidance/release";
+import { classifySavedMeal } from "@/lib/food-quality/record";
 import { afterMealSaved } from "@/lib/nutrients/pipeline";
 import { formatBalanceLine, formatGuidanceReminder, loadWhatsAppGuidance, totalsToday } from "@/lib/guidance/whatsapp";
 
@@ -724,6 +725,15 @@ async function runResolveStaleClarifications(db: ReturnType<typeof createService
       isAdults,
       entityId,
       analysis: pending,
+      trigger: updatedExisting ? "correction" : "ingestion",
+    });
+    // Food Quality, for someone who has it on. Never throws.
+    await classifySavedMeal(db, {
+      mealId: mealRow.id,
+      isAdults,
+      entityId,
+      analysis: pending,
+      message: pending.said_cues,
       trigger: updatedExisting ? "correction" : "ingestion",
     });
 

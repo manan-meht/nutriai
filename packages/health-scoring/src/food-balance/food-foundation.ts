@@ -8,6 +8,9 @@ import {
   HOME_PREPARED_TARGET_SHARE,
   ULTRA_PROCESSED_PENALTY_MULTIPLIER,
   FRUIT_VEGETABLE_TARGETS,
+  FOOD_QUALITY_INTEGRATION,
+  MIN_CLASSIFIED_SHARE_FOR_SCORE,
+  type FoodQualityIntegration,
 } from "./constants";
 import { proteinTargetG, fibreTargetG, carbTargetG, fatTargetG, type NutrientTargetRange } from "./targets";
 import type { ComponentScore, FoodBalanceComponentScores, FoodBalanceMealInput, FoodBalanceUserProfile } from "./types";
@@ -71,9 +74,21 @@ export function calculateMacroAndFibreBalance(
   return { score, confidence };
 }
 
+/** A meal's discretionary share for FoodBalanceMealInput, from its Food
+ * Quality totals: of the calories that could be classified. Undefined when
+ * too little of it could be. */
+export function discretionaryShareOf(totals: { totalKcal: number; discretionaryKcal: number; unknownKcal: number }): number | undefined {
+  const classified = totals.totalKcal - totals.unknownKcal;
+  if (totals.totalKcal <= 0 || classified / totals.totalKcal < MIN_CLASSIFIED_SHARE_FOR_SCORE) return undefined;
+  return clamp(totals.discretionaryKcal / classified, 0, 1);
+}
+
 export function calculateMinimallyProcessedScore(
-  meals: FoodBalanceMealInput[]
+  meals: FoodBalanceMealInput[],
+  foodQuality: FoodQualityIntegration = FOOD_QUALITY_INTEGRATION
 ): { score: number | null; confidence: number } {
+  if (foodQuality === "replace_processing") return processingScoreWithFoodQuality(meals);
+
   // Unknown processing classifications are excluded from the denominator —
   // they must not be treated as automatically ultra-processed.
   const known = meals.filter((m) => m.processingLevel && m.processingLevel !== "unknown");
@@ -88,6 +103,20 @@ export function calculateMinimallyProcessedScore(
   const score = clamp(100 - ULTRA_PROCESSED_PENALTY_MULTIPLIER * ultraProcessedPercentage, 0, 100);
   const confidence = clamp(known.length / meals.length, 0, 1);
   return { score, confidence };
+}
+
+/** The same score, with each meal's discretionary share in place of its
+ * ultra-processed yes/no where Food Quality has classified it. */
+function processingScoreWithFoodQuality(meals: FoodBalanceMealInput[]): { score: number | null; confidence: number } {
+  const known = meals.flatMap((m) => {
+    if (m.discretionaryShare != null) return [{ share: m.discretionaryShare, weight: 1 }];
+    if (!m.processingLevel || m.processingLevel === "unknown") return [];
+    return [{ share: m.processingLevel === "ultra_processed" ? 1 : 0, weight: m.processingConfidence ?? 1 }];
+  });
+  const weight = known.reduce((s, m) => s + m.weight, 0);
+  if (weight === 0) return { score: null, confidence: 0 };
+  const percentage = (known.reduce((s, m) => s + m.share * m.weight, 0) / weight) * 100;
+  return { score: clamp(100 - ULTRA_PROCESSED_PENALTY_MULTIPLIER * percentage, 0, 100), confidence: clamp(known.length / meals.length, 0, 1) };
 }
 
 export function calculateFruitAndVegetableScore(meals: FoodBalanceMealInput[]): { score: number | null; confidence: number } {

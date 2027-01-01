@@ -98,3 +98,56 @@
   /* Native controls (select menus, radios, number spinners) follow along. */
   color-scheme: dark;
 }
+
+/* The same tokens for a card written once for both modes, when it sits on a
+   Tracking dashboard (see components/food-quality). Brand purple on white;
+   -auto follows the system theme, for the dashboards that do. */
+.tracking-tokens {
+  --gm-page: #FAF8FC;
+  --gm-card: #FFFFFF;
+  --gm-raised: #F6F3FB;
+  --gm-track: #EDE9F7;
+  --gm-border: #F0EEF4;
+  --gm-border-strong: #DDD8E6;
+  --gm-text: #111827;
+  --gm-text-secondary: #4B5563;
+  --gm-text-muted: #6B7280;
+  --gm-accent: #6750A4;
+  --gm-accent-hover: #4F378A;
+  --gm-accent-text: #5B4696;
+  --gm-accent-soft: rgba(103, 80, 164, 0.1);
+  --gm-accent-border: rgba(103, 80, 164, 0.35);
+  --gm-on-accent: #FFFFFF;
+  --gm-over: #B7791F;
+  --gm-over-text: #8A5A12;
+  --gm-over-soft: rgba(183, 121, 31, 0.1);
+  --gm-over-border: rgba(183, 121, 31, 0.35);
+  --gm-error-text: #9B4A44;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tracking-tokens-auto {
+    --gm-page: #0B0B10;
+    --gm-card: #16151C;
+    --gm-raised: #201F28;
+    --gm-track: #2D2B36;
+    --gm-border: rgba(255, 255, 255, 0.1);
+    --gm-border-strong: rgba(255, 255, 255, 0.16);
+    --gm-text: #FFFFFF;
+    --gm-text-secondary: #C4C1CF;
+    --gm-text-muted: #9A96A8;
+    --gm-accent: #B7A4FF;
+    --gm-accent-hover: #C9BAFF;
+    --gm-accent-text: #C9BAFF;
+    --gm-accent-soft: rgba(183, 164, 255, 0.12);
+    --gm-accent-border: rgba(183, 164, 255, 0.35);
+    --gm-on-accent: #1C1530;
+    --gm-over: #F5B544;
+    --gm-over-text: #F5C46B;
+    --gm-over-soft: rgba(245, 181, 68, 0.08);
+    --gm-over-border: rgba(245, 181, 68, 0.35);
+    --gm-error-text: #FCA5A5;
+    color-scheme: dark;
+  }
+}

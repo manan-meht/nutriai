@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 
@@ -469,6 +469,7 @@ export function GuidanceProgressTab({
   onDetailsToggle,
   actions,
   detailsRef,
+  foodQuality,
 }: {
   guidance: GuidanceDashboard;
   viewer: GuidanceViewer;
@@ -477,6 +478,8 @@ export function GuidanceProgressTab({
   onDetailsToggle: (open: boolean) => void;
   actions?: GuidanceActions;
   detailsRef?: RefObject<View | null>;
+  /** The Food Quality card, where it's offered. */
+  foodQuality?: ReactNode;
 }) {
   const [periodKind, setPeriodKind] = useState<PeriodKind>('week');
   const period = periodFor(periodKind, guidance.date);
@@ -509,6 +512,7 @@ export function GuidanceProgressTab({
 
       <View style={{ marginTop: 16, gap: 14 }}>
         <AssessmentCard summaries={summaries} guidance={guidance} viewer={viewer} periodKind={periodKind} />
+        {foodQuality}
         {habitCard}
         {goal}
         {guidance.micronutrients ? (

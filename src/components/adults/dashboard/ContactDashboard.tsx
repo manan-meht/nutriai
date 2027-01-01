@@ -43,6 +43,7 @@ export function ContactDashboard({
   guidanceCanTurnOff,
   guidanceHref,
   guidanceFooter,
+  foodQuality,
 }: AdultsContactDetails & {
   /** Nutrition Guidance, when it's in effect — see ProfileDashboard. */
   guidance?: GuidanceDashboard | null;
@@ -51,6 +52,7 @@ export function ContactDashboard({
   guidanceCanTurnOff?: boolean;
   guidanceHref?: string;
   guidanceFooter?: ReactNode;
+  foodQuality?: ReactNode;
 }) {
   const router = useRouter();
 
@@ -64,6 +66,7 @@ export function ContactDashboard({
       guidanceCanTurnOff={guidanceCanTurnOff}
       guidanceHref={guidanceHref}
       guidanceFooter={guidanceFooter}
+      foodQuality={foodQuality}
       backHref="/adults/dashboard"
       theme={FAMILY_ADMIN_THEME}
       copy={FAMILY_ADMIN_COPY}

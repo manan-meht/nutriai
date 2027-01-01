@@ -24,7 +24,7 @@ import {
   getOrCreateWorkspace as getOrCreateWorkspaceCore,
 } from "@nutriai/nutrition-core";
 import type { GymClient, GymClientGoal, BiomarkerLog, WorkoutLog } from "@nutriai/nutrition-core";
-import { fetchSharingPauses, resolveSignedMealPhotoUrls, withoutPausedMeals } from "@nutriai/nutrition-core";
+import { applyCoachFoodQualityDefault, fetchSharingPauses, resolveSignedMealPhotoUrls, withoutPausedMeals } from "@nutriai/nutrition-core";
 import { deriveActivityLevel, type DailyMovementLevel, type WeeklyModerateActivity, type StrengthExerciseFrequency } from "@nutriai/health-scoring";
 import { trackActivityProfileEvent } from "@/lib/food-balance/activity-profile-analytics";
 // GymClient/GymClientGoal/BiomarkerLog/WorkoutLog come from
@@ -465,6 +465,9 @@ export async function addClient(formData: {
     return { error: GYM_MONTHLY_QUOTA_REACHED_MESSAGE };
   }
   if (error || !client) throw new Error(error?.message ?? "Failed to add client");
+
+  // The coach's default Food Quality target, if they've set one.
+  await applyCoachFoodQualityDefault(createServiceClient, { clientId: client.id, coachProfileId: user.id });
 
   if (formData.dailyMovementLevel || formData.weeklyModerateActivity || formData.strengthExerciseFrequency) {
     trackActivityProfileEvent("activity_profile_saved", {

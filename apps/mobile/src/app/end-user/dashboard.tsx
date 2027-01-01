@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 
+import { FoodQualityCard } from '@/components/food-quality/food-quality-card';
 import { GuidanceScreen } from '@/components/guidance/guidance-screen';
 import { OwnGuidanceHeader, OwnSharingCard } from '@/components/guidance/own-guidance-chrome';
 import { GuidanceRefreshProvider, guidanceActionsFor, useGuidanceData } from '@/components/guidance/use-guidance';
@@ -17,6 +18,7 @@ import { Spacing, MaxContentWidth } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { endUserApi, EndUserApiError } from '@/lib/end-user-api';
 import { clearEndUserSession, getStoredEndUserContact } from '@/lib/end-user-session';
+import { useFoodQuality } from '@/lib/food-quality';
 import type { GuidanceSubject } from '@/lib/guidance-types';
 import {
   DEFAULT_DASHBOARD_DATE_RANGE,
@@ -88,6 +90,7 @@ export default function EndUserDashboardScreen() {
   const [subject, setSubject] = useState<GuidanceSubject>();
   const { data: guidance, refresh: refreshGuidance, failed: guidanceFailed } = useGuidanceData(subject);
   const guidanceActions = useMemo(() => (subject ? guidanceActionsFor(subject) : undefined), [subject]);
+  const foodQuality = useFoodQuality(subject);
   const refreshGuidanceRef = useRef(refreshGuidance);
   useEffect(() => {
     refreshGuidanceRef.current = refreshGuidance;
@@ -206,8 +209,11 @@ export default function EndUserDashboardScreen() {
             footer={
               <OwnSharingCard accessList={accessList} isPaused={isPaused} pausing={pausing} onTogglePause={handleTogglePause} />
             }
+            foodQuality={<FoodQualityCard view={foodQuality.view} send={foodQuality.send} onChanged={foodQuality.refresh} tone="guidance" />}
             // load() refreshes Guidance too.
-            onRefresh={load}
+            onRefresh={async () => {
+              await Promise.all([load(), foodQuality.refresh()]);
+            }}
           />
         </SafeAreaView>
       </GuidanceRefreshProvider>
@@ -217,7 +223,7 @@ export default function EndUserDashboardScreen() {
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
           <View style={styles.header}>
             <ThemedText type="title" style={styles.headerTitle}>
               Hi, {firstName} 👋
@@ -234,6 +240,8 @@ export default function EndUserDashboardScreen() {
           <View style={styles.section}>
             <MacronutrientSummary meals={mealsInRange} days={rangeDays} targets={{ protein: recommendedProteinG }} />
           </View>
+
+          <FoodQualityCard view={foodQuality.view} send={foodQuality.send} onChanged={foodQuality.refresh} tone="tracking" style={styles.section} />
 
           <View style={[styles.section, styles.card, { borderColor: theme.backgroundSelected }]}>
             <ThemedText type="small" themeColor="textSecondary" style={styles.sectionLabel}>

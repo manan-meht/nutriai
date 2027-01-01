@@ -38,7 +38,7 @@ import {
   renderTodayFocusMessage,
   recentLocalDates,
 } from "@/lib/food-balance/todays-focus";
-import { classifyMeal, recommendProteinGrams } from "@nutriai/dashboard-core";
+import { classifyMeal, preparationCues, recommendProteinGrams, type MealFoodQuality } from "@nutriai/dashboard-core";
 import { startOfLocalDayUTC } from "@/lib/reminders/schedule";
 import {
   proteinTargetG,
@@ -61,6 +61,8 @@ import { SHARE_CARD_CONCEPTS } from "@/lib/share-cards/concepts";
 import { canShowImmediatePrompt } from "@/lib/share-cards/selector";
 import { micronutrientsEnabled } from "@/lib/nutrients/flags";
 import { afterMealSaved } from "@/lib/nutrients/pipeline";
+import { classifySavedMeal } from "@/lib/food-quality/record";
+import { foodQualityReply, loadWhatsAppFoodQuality, mealLine, mealQuestion, todayLine, type WhatsAppFoodQuality } from "@/lib/food-quality/whatsapp";
 import {
   formatTargetLines,
   formatThisMeal,
@@ -627,6 +629,25 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     return { thisMeal: formatThisMeal(row), today: formatTargetLines(totalsWith(guidance, row)) };
   };
 
+  // Food Quality, loaded at most once per message. Null for anyone without
+  // it on, which costs nothing while FOOD_QUALITY_ENABLED is unset. Never
+  // throws.
+  let foodQualityLoad: Promise<WhatsAppFoodQuality | null> | undefined;
+  const getFoodQuality = () =>
+    (foodQualityLoad ??= loadWhatsAppFoodQuality(db, {
+      subject: { contactType: isAdults ? "adults" : "gym", contactId: entityId },
+      ownerProfileId: trainerId,
+      timezone: entity.timezone ?? "Asia/Kolkata",
+    }));
+  /** How the meal saved by this message was classified, for its reply. */
+  let savedQuality: MealFoodQuality | null = null;
+  /** The reply's last lines: the one question about this meal, unless it
+   * has already had a question. */
+  const foodQualityQuestion = (analysis: FoodAnalysisResult) => {
+    const question = analysis.clarification_was_asked ? null : mealQuestion(savedQuality);
+    return question ? `\n\n${question}` : "";
+  };
+
   // Every analysis carries the contact's timezone so the vision prompt is
   // told which region's dishes to expect (see src/lib/ai/region-context.ts).
   // Vitamin and mineral fields are asked for only for someone in Guidance
@@ -659,16 +680,22 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     })());
 
   const analyzeForContact = async (input: Parameters<typeof analyzeFood>[0]) => {
-    const [guidance, portionHistory] = await Promise.all([
+    const [guidance, portionHistory, foodQuality] = await Promise.all([
       micronutrientsEnabled() ? getGuidance() : Promise.resolve(null),
       input.correctionContext ? Promise.resolve([]) : getPortionHistory(),
+      getFoodQuality(),
     ]);
-    return analyzeFood({
+    const analysis = await analyzeFood({
       ...input,
       timezone: contactTimezone,
       micronutrientFields: guidance != null,
+      ...(foodQuality ? { foodQualityFields: true } : {}),
       ...(portionHistory.length ? { portionHistory } : {}),
     });
+    // Only the words about how it was made, not the message.
+    const cues = foodQuality ? preparationCues(input.text) : null;
+    if (cues) analysis.said_cues = cues;
+    return analysis;
   };
 
   // Mark invite accepted on first-ever message from this contact
@@ -955,6 +982,8 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     // Vitamins and minerals, behind GUIDANCE_MICRONUTRIENTS_ENABLED (a no-op
     // when off). Never throws: the meal is already saved.
     await afterMealSaved(db, { mealLogId: mealRow.id, isAdults, entityId, analysis, trigger: "ingestion" });
+    // Food Quality, for someone who has it on. Never throws either.
+    savedQuality = await classifySavedMeal(db, { mealId: mealRow.id, isAdults, entityId, analysis, message: analysis.said_cues, trigger: "ingestion", person: (await getFoodQuality())?.person ?? null });
     return mealRow.id;
   }
 
@@ -1122,9 +1151,13 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         ai_summary: analysis.summary,
       })
       .eq("id", mealLogId);
-    if (error) console.error("[whatsapp] meal_logs update failed:", error.message);
+    if (error) {
+      console.error("[whatsapp] meal_logs update failed:", error.message);
+      return;
+    }
     // The correction replaces this meal's estimate in place.
-    else await afterMealSaved(db, { mealLogId, isAdults, entityId, analysis, trigger: "correction" });
+    await afterMealSaved(db, { mealLogId, isAdults, entityId, analysis, trigger: "correction" });
+    savedQuality = await classifySavedMeal(db, { mealId: mealLogId, isAdults, entityId, analysis, message: analysis.said_cues, trigger: "correction", person: (await getFoodQuality())?.person ?? null });
   }
 
   /** "Undo" — removes an already-auto-saved meal_logs row outright.
@@ -1312,7 +1345,8 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         buildCorrectionUpdateMessage(
           resolvedLabel,
           analysis,
-          guidance && correctsToday ? guidanceLines(guidance, analysis, editingMealId) : undefined
+          guidance && correctsToday ? guidanceLines(guidance, analysis, editingMealId) : undefined,
+          mealLine(savedQuality)
         )
       );
       await setConvState("idle", { ...toPendingMeal(analysis, "saved"), savedMealId: editingMealId });
@@ -1337,8 +1371,9 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         seed,
         isClarificationResolution: opts.isClarificationResolution,
         guidance: guidanceLines(guidance, analysis, savedMealId),
+        foodQuality: mealLine(savedQuality),
       });
-      await sendTextMessage(msg.from, guidanceMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : ""));
+      await sendTextMessage(msg.from, guidanceMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : "") + foodQualityQuestion(analysis));
       await setConvState("idle", { ...toPendingMeal(analysis, "saved"), savedMealId });
       return;
     }
@@ -1348,9 +1383,10 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
       seed,
       dailyTotals: dailyTotals ? { ...dailyTotals, targetProteinG: targetProtein } : null,
       isClarificationResolution: opts.isClarificationResolution,
+      foodQuality: mealLine(savedQuality),
     });
     const shareCardLine = await checkDailyWinShareCardLine(targetProtein);
-    await sendTextMessage(msg.from, autoSaveMsg + shareCardLine + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : ""));
+    await sendTextMessage(msg.from, autoSaveMsg + shareCardLine + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : "") + foodQualityQuestion(analysis));
     await setConvState("idle", { ...toPendingMeal(analysis, "saved"), savedMealId });
   }
 
@@ -1421,6 +1457,10 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
       analysis.original_ambiguous_item_name = previous.foods?.find((f: any) => f?.is_ambiguous)?.name;
     }
 
+    // What they said about how it was made still holds after a correction
+    // about something else.
+    if (previous?.said_cues && !analysis.said_cues) analysis.said_cues = previous.said_cues;
+
     if (isZeroMacro(analysis) && !analysis.is_zero_calorie_item) {
       await sendTextMessage(msg.from, buildClarificationMessage(seed));
       await setConvState("awaiting_clarification", {
@@ -1471,6 +1511,12 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     if (handled) return;
   }
 
+  const dailyFoodQualityLine = async () => {
+    const foodQuality = await getFoodQuality();
+    const line = foodQuality ? await todayLine(db, foodQuality) : null;
+    return line ? `\n${line}` : "";
+  };
+
   // "show today" — a plain daily summary, doesn't touch conversation state
   // or the AI, safe to answer immediately.
   if (msg.type === "text" && msg.text && isShowToday(msg.text)) {
@@ -1481,7 +1527,8 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         today.mealCount === 0
           ? "No meals logged yet today."
           : `${today.mealCount} ${today.mealCount === 1 ? "meal" : "meals"} logged today.`;
-      await sendTextMessage(msg.from, `${head}\n\n${formatTargetLines(today)}`);
+      const line = await dailyFoodQualityLine();
+      await sendTextMessage(msg.from, `${head}\n\n${formatTargetLines(today)}${line}`);
       return;
     }
     const totals = await getDailyTotals();
@@ -1490,10 +1537,32 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
     } else {
       await sendTextMessage(
         msg.from,
-        `Today so far: ${totals.protein}g protein · ${totals.carbs}g carbs · ${totals.fat}g fat · ${totals.calories.toLocaleString("en-IN")} kcal.`
+        `Today so far: ${totals.protein}g protein · ${totals.carbs}g carbs · ${totals.fat}g fat · ${totals.calories.toLocaleString("en-IN")} kcal.${await dailyFoodQualityLine()}`
       );
     }
     return;
+  }
+
+  // Questions about Food Quality, and replies about how the last meal was
+  // made. Only for someone who has it on, and only between meals: while the
+  // bot is waiting for an answer about something else, a "2" or a "homemade"
+  // belongs to that. Before the trial check, since none of it uses the
+  // model. Anything it doesn't recognise carries on below as usual.
+  if (msg.type === "text" && msg.text?.trim() && restingState(peekState) === "idle") {
+    const foodQuality = await getFoodQuality();
+    if (foodQuality) {
+      const last = conv?.pending_meal as PendingMeal | null | undefined;
+      const recent = last?.status === "saved" && last.savedMealId ? { mealId: last.savedMealId, savedAt: last.updatedAt } : null;
+      try {
+        const reply = await foodQualityReply(db, foodQuality, { text: msg.text, recent });
+        if (reply) {
+          await sendTextMessage(msg.from, reply);
+          return;
+        }
+      } catch (err) {
+        console.error("[food-quality] whatsapp reply failed:", err instanceof Error ? err.message : "unknown");
+      }
+    }
   }
 
   // Handle greeting — only send the full onboarding greeting once per day
@@ -1914,9 +1983,10 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
       const dailyTotals = addMealToTotals(priorTotals, pendingMeal);
       const successMsg = buildSavedMessage(pendingMeal, resolvedLabel, {
         seed,
+        foodQuality: mealLine(savedQuality),
         dailyTotals: dailyTotals ? { ...dailyTotals, targetProteinG: targetProtein } : null,
       });
-      await sendTextMessage(msg.from, successMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : ""));
+      await sendTextMessage(msg.from, successMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : "") + foodQualityQuestion(pendingMeal));
       await setConvState("idle", toPendingMeal({ ...pendingMeal, savedMealId } as any, "saved"));
       return;
     }
@@ -1988,9 +2058,10 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         const dailyTotals = addMealToTotals(priorTotals, pendingMeal);
         const successMsg = buildSavedMessage(pendingMeal, resolvedLabel, {
           seed,
+          foodQuality: mealLine(savedQuality),
           dailyTotals: dailyTotals ? { ...dailyTotals, targetProteinG: targetProtein } : null,
         });
-        await sendTextMessage(msg.from, successMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : ""));
+        await sendTextMessage(msg.from, successMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : "") + foodQualityQuestion(pendingMeal));
         await setConvState("idle", { ...toPendingMeal(pendingMeal, "saved"), savedMealId });
       } else {
         await sendTextMessage(msg.from, "There's nothing pending to save right now. Send a photo, or tell me what you'd like to log.");
@@ -2030,9 +2101,10 @@ export async function handleIncomingMessage(msg: IncomingMessage, mediaBuffer?: 
         const dailyTotals = addMealToTotals(priorTotals, pendingMeal);
         const successMsg = buildSavedMessage(pendingMeal, resolvedLabel, {
           seed,
+          foodQuality: mealLine(savedQuality),
           dailyTotals: dailyTotals ? { ...dailyTotals, targetProteinG: targetProtein } : null,
         });
-        await sendTextMessage(msg.from, successMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : ""));
+        await sendTextMessage(msg.from, successMsg + (END_USER_DASHBOARD_ENABLED ? MY_PROGRESS_CTA : "") + foodQualityQuestion(pendingMeal));
         await setConvState("idle", { ...toPendingMeal(pendingMeal, "saved"), savedMealId });
       } else {
         // "Yes" with nothing pending — this session's saved meal (if any and

@@ -30,6 +30,7 @@ export function GuidanceScreen({
   header,
   notice,
   footer,
+  foodQuality,
   onRefresh,
 }: {
   guidance: GuidanceDashboard;
@@ -45,6 +46,8 @@ export function GuidanceScreen({
   /** Below the tabs' content, on both tabs: settings that belong to the
    * page rather than to Guidance, such as pausing sharing. */
   footer?: ReactNode;
+  /** The Food Quality card, on the Progress tab. */
+  foodQuality?: ReactNode;
   /** Pull to refresh. Its spinner shows for a pull, not for the quiet
    * refetch after every action. */
   onRefresh?: () => Promise<void> | void;
@@ -159,6 +162,7 @@ export function GuidanceScreen({
               onDetailsToggle={setDetailsOpen}
               actions={actions}
               detailsRef={detailsRef}
+              foodQuality={foodQuality}
             />
           )}
           {footer ? <View style={{ marginTop: 24 }}>{footer}</View> : null}

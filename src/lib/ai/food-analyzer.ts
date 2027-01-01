@@ -119,6 +119,21 @@ export interface FoodItem {
   edible_grams?: number;
   preparation_state?: "raw" | "cooked";
   ingredients?: Array<{ name: string; grams: number; state?: "raw" | "cooked" }>;
+  /** Only requested for someone with Food Quality on (see
+   * FOOD_QUALITY_PROMPT_SECTION): how processed the item is and what kind
+   * of food it is. Kept with the item so the meal can be classified again
+   * without the model, and never trusted as it stands: parseAiLabel checks
+   * it, and the rules in dashboard-core's food-quality decide. */
+  food_quality?: {
+    nova_group?: number | null;
+    category?: string;
+    discretionary_type?: string | null;
+    preparation?: string;
+    brand?: string | null;
+    basis?: string;
+    confidence?: string;
+    parts?: Array<{ name: string; calories: number; nova_group?: number | null; category?: string; discretionary_type?: string | null }>;
+  };
 }
 
 export type MealType =
@@ -199,6 +214,11 @@ export interface FoodAnalysisResult {
    * part of the Gemini response) so it survives in conversation state
    * between the "awaiting confirmation" and "saved" steps. */
   image_url?: string;
+  /** Only with Food Quality on: the words in the person's message about how
+   * the food was made ("homemade", "with sugar"), and nothing else of it
+   * (dashboard-core's preparationCues). Carried through a confirmation or a
+   * question, when the message that said so is no longer the current one. */
+  said_cues?: string | null;
   /** True once this meal (or the pre-correction estimate it came from)
    * triggered ANY clarifying question — a genuine high-impact identity
    * ambiguity (has_high_impact_ambiguity) OR plain low confidence
@@ -382,6 +402,32 @@ FOR VITAMIN AND MINERAL ESTIMATES — add these fields to each item in "foods" (
 - Only include an ingredient you can see or that the dish clearly requires. Do not guess salt, spices or oil types you cannot see; if the cooking fat is not visible, leave it out.
 - Do not estimate vitamins or minerals yourself, and do not add any nutrient fields beyond those already listed above.`;
 
+/** Appended only for a person with Food Quality tracking on, so one model
+ * call covers both. Everyone else's prompt is unchanged, byte for byte
+ * (src/__tests__/food-quality-analyzer.test.ts).
+ *
+ * It asks what the model can judge from what it's shown: what the food is,
+ * how it was made, and how sure it is. It isn't asked for discretionary
+ * calories, totals or percentages. Those are worked out in code. */
+export const FOOD_QUALITY_PROMPT_SECTION = `
+
+FOR FOOD QUALITY — add this object to each item in "foods" (it is in addition to the fields above, and must not change any of them):
+      "food_quality": {
+        "nova_group": 1|2|3|4|null — NOVA group of the item as eaten: 1 unprocessed or minimally processed, 2 culinary ingredient, 3 processed, 4 ultra-processed. null if you cannot tell,
+        "category": "WHOLE_FOOD|TRADITIONAL_PREPARATION|FUNCTIONAL_PROCESSED|DISCRETIONARY|MIXED|UNKNOWN",
+        "discretionary_type": "sugary_beverages|desserts_sweets|packaged_snacks|fast_food|fried_snacks|industrial_convenience|alcohol|other" — only for DISCRETIONARY or MIXED, otherwise null,
+        "preparation": "homemade|restaurant|fast_food_chain|packaged|unknown",
+        "brand": "string" — only if you can read it on packaging or the person named it, otherwise null,
+        "basis": "label|user_said|visible|guess" — what the category rests on: a readable label or pack, what the person wrote, what is plainly visible, or a guess,
+        "confidence": "high|medium|low",
+        "parts": [{ "name": "string", "calories": number, "nova_group": 1|2|3|4|null, "category": "as above", "discretionary_type": "as above" }] — ONLY when one item combines parts of different categories (a homemade pizza with industrial pepperoni, yoghurt with sugary granola). Calories should add up to the item's.
+      }
+- WHOLE_FOOD: fruit, vegetables, legumes, nuts, eggs, plain dairy, plain meat and fish, plain grains. TRADITIONAL_PREPARATION: dishes cooked from ordinary ingredients, including curries, dal, rice dishes, flatbreads, fresh bread, cheese, and pizza made from fresh dough. FUNCTIONAL_PROCESSED: processed foods eaten for their nutrition, such as whey protein, fortified milk alternatives, tofu products and high-fibre cereal. DISCRETIONARY: eaten mainly for enjoyment with little nutrition, such as sugary drinks, sweets, desserts, crisps, industrial pastries, fast food and alcohol.
+- How processed a food is and whether it is discretionary are separate questions. Whey protein is NOVA 4 and not discretionary. A homemade cake is not NOVA 4 but is a dessert, so it is discretionary.
+- When the photo cannot show how something was made (a pizza, a burger, a sandwich, sauces, sweetened or unsweetened drinks), use "UNKNOWN" with "low" confidence and "preparation": "unknown". Do not assume the healthier or the less healthy version. A brand or chain is evidence, not proof.
+- Use what the person wrote, and how the product is normally made in the region described below.
+- Do not invent ingredient lists, additives, brands or nutrition facts you cannot see.`;
+
 function micronutrientPromptEnabled(): boolean {
   return process.env.GUIDANCE_MICRONUTRIENTS_ENABLED === "true";
 }
@@ -436,6 +482,9 @@ export async function analyzeFood(input: {
    * and only while GUIDANCE_MICRONUTRIENTS_ENABLED is on: everyone else's
    * prompt stays exactly as it was. */
   micronutrientFields?: boolean;
+  /** Ask for each item's food quality label. Only for a person with Food
+   * Quality tracking on. */
+  foodQualityFields?: boolean;
   /** This person's recent portion corrections (see portionHistoryLines), so
    * "the avocado is 1/4" carries over to their next photo. Ignored for a
    * correction, which already carries its own context. */
@@ -459,7 +508,7 @@ export async function analyzeFood(input: {
   });
 
   const withMicronutrients = input.micronutrientFields === true && micronutrientPromptEnabled();
-  let textPrompt = `${SYSTEM_PROMPT}${withMicronutrients ? MICRONUTRIENT_PROMPT_SECTION : ""}\n\n${regionPromptSection(input.timezone)}`;
+  let textPrompt = `${SYSTEM_PROMPT}${withMicronutrients ? MICRONUTRIENT_PROMPT_SECTION : ""}${input.foodQualityFields ? FOOD_QUALITY_PROMPT_SECTION : ""}\n\n${regionPromptSection(input.timezone)}`;
   if (input.correctionContext) {
     textPrompt += `\n\nPrevious identification: ${input.correctionContext}\nUser correction (trust this over the image): ${input.text ?? ""}\nIf this correction resolves a previous food-identity ambiguity (e.g. the user named the item), set has_high_impact_ambiguity to false and food_identity_confidence to "high" for the resolved item.`;
   } else if (input.text) {
@@ -1154,6 +1203,8 @@ export function buildSavedMessage(
     seed: string;
     timezone?: string;
     dailyTotals?: { protein: number; calories: number; carbs: number; fat: number; targetProteinG?: number } | null;
+    /** See buildAutoSaveMessage. */
+    foodQuality?: string | null;
   }
 ): string {
   const protein = avgProtein(analysis);
@@ -1162,7 +1213,7 @@ export function buildSavedMessage(
   const fat = avgFat(analysis);
   const label = formatMealLabel(resolvedLabel);
 
-  let msg = `✅ Saved as ${label}.\n${protein}g protein · ${carbs}g carbs · ${fat}g fat · ${cal} kcal.`;
+  let msg = `✅ Saved as ${label}.\n${protein}g protein · ${carbs}g carbs · ${fat}g fat · ${cal} kcal.${opts.foodQuality ? `\n${opts.foodQuality}` : ""}`;
 
   if (opts.dailyTotals) {
     const { protein: totalProtein, calories: totalCalories, carbs: totalCarbs, fat: totalFat, targetProteinG } = opts.dailyTotals;
@@ -1194,6 +1245,9 @@ export function buildAutoSaveMessage(
      * the day against the target, and the next-meal recommendation is
      * dropped. Guidance reports; it doesn't coach. */
     guidance?: { thisMeal: string; today: string };
+    /** One line on discretionary calories, when there's something to say
+     * (see src/lib/food-quality/whatsapp.ts). */
+    foodQuality?: string | null;
   }
 ): string {
   const protein = avgProtein(analysis);
@@ -1225,7 +1279,7 @@ export function buildAutoSaveMessage(
     ? `Need to fix anything? Just reply with a correction — or the right meal, e.g. *${otherMeal}* — or say Undo to remove this log.`
     : `If anything is off, reply with a correction — or the right meal, e.g. *${otherMeal}* — or say Undo to remove this log.`;
 
-  let msg = `${lead}\n${foodLines(analysis)}\n\n${opts.guidance ? opts.guidance.thisMeal : estimate}${portionCheck}`;
+  let msg = `${lead}\n${foodLines(analysis)}\n\n${opts.guidance ? opts.guidance.thisMeal : estimate}${opts.foodQuality ? `\n${opts.foodQuality}` : ""}${portionCheck}`;
   if (recommendation) msg += `\n\n${recommendation}`;
   if (opts.guidance) msg += `\n\n${opts.guidance.today}`;
   msg += `\n\n${closing}`;
@@ -1334,11 +1388,14 @@ export function buildCorrectionUpdateMessage(
   analysis: FoodAnalysisResult,
   /** Nutrition Guidance is on: report the corrected meal in full and where
    * the day now stands, as buildAutoSaveMessage does. */
-  guidance?: { thisMeal: string; today: string }
+  guidance?: { thisMeal: string; today: string },
+  /** See buildAutoSaveMessage. */
+  foodQuality?: string | null
 ): string {
+  const note = foodQuality ? `\n${foodQuality}` : "";
   const lead = `Thanks for the correction — I've updated ${formatMealLabel(resolvedLabel).toLowerCase()}.`;
-  if (guidance) return `${lead}\n\n${guidance.thisMeal}\n\n${guidance.today}`;
+  if (guidance) return `${lead}\n\n${guidance.thisMeal}${note}\n\n${guidance.today}`;
   const protein = avgProtein(analysis);
   const cal = avgCal(analysis);
-  return `${lead}\n\nNew estimate: ${protein}g protein · ${cal} kcal.`;
+  return `${lead}\n\nNew estimate: ${protein}g protein · ${cal} kcal.${note}`;
 }

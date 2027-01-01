@@ -571,10 +571,13 @@ export function GuidanceProgressTab({
   detailsOpen,
   onDetailsToggle,
   actions,
+  foodQuality,
 }: {
   guidance: GuidanceDashboard;
   viewer: GuidanceViewer;
   summaries: DaySummary[];
+  /** The Food Quality card (components/food-quality), where it's offered. */
+  foodQuality?: ReactNode;
   detailsOpen: boolean;
   onDetailsToggle: (open: boolean) => void;
   actions?: GuidanceActions;
@@ -603,6 +606,7 @@ export function GuidanceProgressTab({
 
       <div className="mt-6 space-y-4">
         <AssessmentCard summaries={summaries} guidance={guidance} viewer={viewer} periodKind={periodKind} />
+        {foodQuality}
         {(habitCard || goal) && (
           <div className={`grid gap-4 ${habitCard && goal ? "lg:grid-cols-2" : ""}`}>
             {habitCard}

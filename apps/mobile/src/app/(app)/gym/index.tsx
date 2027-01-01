@@ -3,6 +3,7 @@ import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 're
 import { router, Stack, useFocusEffect } from 'expo-router';
 
 import { Collapsible } from '@/components/ui/collapsible';
+import { CoachFoodQuality } from '@/components/food-quality/coach-overview';
 import { PersonCard } from '@/components/person-card';
 import { EmptyState, ErrorState, LoadingState } from '@/components/screen-states';
 import { FeedbackModal } from '@/components/feedback-modal';
@@ -13,6 +14,7 @@ import { useDashboardSwitch } from '@/hooks/use-dashboard-switch';
 import { useAuth } from '@/lib/auth-context';
 import { api, ApiError, type GymClient } from '@/lib/api';
 import { displayEmail } from '@/lib/auth';
+import { useFoodQualityOverview } from '@/lib/food-quality';
 import { NUTRITION_GOAL_LABELS } from '@/lib/goals';
 import { supabase } from '@/lib/supabase';
 import { clearLastDashboardChoice } from '@/lib/product-choice';
@@ -67,6 +69,7 @@ export default function GymClientListScreen() {
   const [showFeedback, setShowFeedback] = useState(false);
   const [state, setState] = useState<State>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const foodQuality = useFoodQualityOverview();
 
   const load = useCallback((showSpinner: boolean) => {
     if (showSpinner) setState({ status: 'loading' });
@@ -105,7 +108,7 @@ export default function GymClientListScreen() {
 
   async function onRefresh() {
     setRefreshing(true);
-    await load(false);
+    await Promise.all([load(false), foodQuality.refresh()]);
     setRefreshing(false);
   }
 
@@ -218,6 +221,8 @@ export default function GymClientListScreen() {
         data={state.clients}
         keyExtractor={(c) => c.id}
         contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListHeaderComponent={
           state.clients.length > 0 ? (
@@ -274,6 +279,13 @@ export default function GymClientListScreen() {
                 </ThemedText>
               </View>
             )}
+            <CoachFoodQuality
+              overview={foodQuality.overview}
+              send={foodQuality.send}
+              onChanged={foodQuality.refresh}
+              onOpenClient={(id) => router.push(`/gym/${id}`)}
+              style={styles.foodQuality}
+            />
             {state.removedClients.length > 0 && (
               <View style={styles.removedSection}>
                 <Collapsible title={`Previous clients (${state.removedClients.length})`}>
@@ -332,6 +344,7 @@ const styles = StyleSheet.create({
   limitReachedText: {
     textAlign: 'center',
   },
+  foodQuality: { marginTop: Spacing.three, marginHorizontal: Spacing.three },
   removedSection: { marginTop: Spacing.three, marginHorizontal: Spacing.three },
   footerRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: Spacing.three },
   footerButton: { alignItems: 'center', padding: Spacing.three },
