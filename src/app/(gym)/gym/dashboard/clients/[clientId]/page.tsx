@@ -23,6 +23,16 @@ export default async function ClientPage({ params }: { params: Promise<{ clientI
     loadGuidanceDashboard(createServiceClient(), { contactId: clientId, contactType: "gym" }),
   ]);
 
+  const accessCodeCard = (
+    <AccessCodeCard
+      personName={details.client.fullName}
+      onGenerate={generateClientAccessCodeAction.bind(null, clientId)}
+      onRegenerate={regenerateClientAccessCodeAction.bind(null, clientId)}
+      onRevoke={revokeClientAccessCodeAction.bind(null, clientId)}
+      guidance={!!guidance}
+    />
+  );
+
   return (
     <>
       <ClientDashboard
@@ -30,6 +40,7 @@ export default async function ClientPage({ params }: { params: Promise<{ clientI
         guidance={guidance}
         guidanceActions={guidance ? guidanceActionsFor("coach", clientId) : undefined}
         guidanceHref={guidanceHref}
+        guidanceFooter={accessCodeCard}
         // Coach clients only have Guidance, so until it's set up, setting it
         // up leads the page. Shown only where Guidance is offered at all.
         guidanceSetup={
@@ -38,14 +49,8 @@ export default async function ClientPage({ params }: { params: Promise<{ clientI
             : undefined
         }
       />
-      <div className="max-w-3xl mx-auto px-4 pt-6 pb-8 space-y-6">
-        <AccessCodeCard
-          personName={details.client.fullName}
-          onGenerate={generateClientAccessCodeAction.bind(null, clientId)}
-          onRegenerate={regenerateClientAccessCodeAction.bind(null, clientId)}
-          onRevoke={revokeClientAccessCodeAction.bind(null, clientId)}
-        />
-      </div>
+      {/* In Guidance, the Guidance screen carries it (guidanceFooter). */}
+      {!guidance && <div className="max-w-3xl mx-auto px-4 pt-6 pb-8 space-y-6">{accessCodeCard}</div>}
     </>
   );
 }

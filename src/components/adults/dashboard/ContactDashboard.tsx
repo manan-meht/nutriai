@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { AdultsContactDetails } from "@/app/(adults)/adults/dashboard/actions";
 import { reactToMeal } from "@/app/(adults)/adults/dashboard/actions";
@@ -41,6 +42,7 @@ export function ContactDashboard({
   guidanceSwitch,
   guidanceCanTurnOff,
   guidanceHref,
+  guidanceFooter,
 }: AdultsContactDetails & {
   /** Nutrition Guidance, when it's in effect — see ProfileDashboard. */
   guidance?: GuidanceDashboard | null;
@@ -48,6 +50,7 @@ export function ContactDashboard({
   guidanceSwitch?: { setupHref: string; personName?: string };
   guidanceCanTurnOff?: boolean;
   guidanceHref?: string;
+  guidanceFooter?: ReactNode;
 }) {
   const router = useRouter();
 
@@ -60,6 +63,7 @@ export function ContactDashboard({
       guidanceSwitch={guidanceSwitch}
       guidanceCanTurnOff={guidanceCanTurnOff}
       guidanceHref={guidanceHref}
+      guidanceFooter={guidanceFooter}
       backHref="/adults/dashboard"
       theme={FAMILY_ADMIN_THEME}
       copy={FAMILY_ADMIN_COPY}

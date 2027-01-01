@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AccessCodeCard } from '@/components/access-code-card';
 import { GuidanceModeSwitch, isSwitchView } from '@/components/guidance/guidance-mode-switch';
 import { GuidanceSetupFrame, GuidanceSetupPanel } from '@/components/guidance/guidance-panel';
 import { GuidanceScreen } from '@/components/guidance/guidance-screen';
@@ -50,6 +51,8 @@ const SCENARIOS: Array<{ value: Scenario; label: string }> = [
 
 const later = <T,>(value: T, ms = 600) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 const ok = (): Promise<GuidanceResult> => later({ ok: true });
+/** Not a real code: it opens nothing. */
+const sampleCode = () => later({ code: '000000', formattedCode: '000 000', expiresAt: '2026-11-15T07:00:00Z' });
 
 const PREVIEW_ACTIONS: GuidanceActions = {
   planMeal: ok,
@@ -117,6 +120,11 @@ function GuidancePreview() {
         firstName="Kamlesh"
         actions={PREVIEW_ACTIONS}
         header={switchRow('guidance')}
+        footer={
+          viewer.kind === 'self' ? undefined : (
+            <AccessCodeCard personName="Kamlesh Mehta" onGenerate={sampleCode} onRegenerate={sampleCode} onRevoke={() => later({ ok: true })} guidance />
+          )
+        }
       />
     );
   } else if (scenario === 'setup') {
