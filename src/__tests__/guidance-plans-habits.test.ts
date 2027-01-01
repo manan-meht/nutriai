@@ -363,7 +363,7 @@ describe("confirmed skipped meals", () => {
   });
 
   it("drop a skip once a meal is logged in that slot", () => {
-    const meals = [{ id: "a", loggedAt: "2026-11-05T07:00:00Z", mealType: "lunch", foods: [], ...macro(500, 20, 5) }] as GuidanceMealRow[];
+    const meals = [{ id: "a", loggedAt: "2026-11-05T07:00:00Z", mealType: "lunch", photoUrl: null, foods: [], ...macro(500, 20, 5) }] as GuidanceMealRow[];
     const skips = [
       { date: "2026-11-05", slot: "lunch" as const, confirmedVia: "caregiver" as const },
       { date: "2026-11-05", slot: "dinner" as const, confirmedVia: "caregiver" as const },
@@ -398,9 +398,9 @@ function lookbackMeals(breakfastProtein: (i: number) => number | null): Guidance
   const out: GuidanceMealRow[] = [];
   for (let i = 1; i <= 14; i++) {
     const date = new Date(Date.parse("2026-11-09T12:00:00Z") - i * 86_400_000).toISOString().slice(0, 10);
-    out.push({ id: `b${i}`, loggedAt: `${date}T02:30:00Z`, mealType: "breakfast", foods: [{ name: "egg bhurji", quantity: null }], ...macro(400, 0, 4), totalProteinMin: breakfastProtein(i), totalProteinMax: breakfastProtein(i) });
-    out.push({ id: `l${i}`, loggedAt: `${date}T07:30:00Z`, mealType: "lunch", foods: [], ...macro(500, 30, 9) });
-    out.push({ id: `d${i}`, loggedAt: `${date}T14:30:00Z`, mealType: "dinner", foods: [], ...macro(500, 30, 9) });
+    out.push({ id: `b${i}`, loggedAt: `${date}T02:30:00Z`, mealType: "breakfast", photoUrl: null, foods: [{ name: "egg bhurji", quantity: null }], ...macro(400, 0, 4), totalProteinMin: breakfastProtein(i), totalProteinMax: breakfastProtein(i) });
+    out.push({ id: `l${i}`, loggedAt: `${date}T07:30:00Z`, mealType: "lunch", photoUrl: null, foods: [], ...macro(500, 30, 9) });
+    out.push({ id: `d${i}`, loggedAt: `${date}T14:30:00Z`, mealType: "dinner", photoUrl: null, foods: [], ...macro(500, 30, 9) });
   }
   return out;
 }
@@ -434,7 +434,7 @@ describe("the weekly habit", () => {
     const before = habitOptions({ meals, summaries: summariesFor(meals), weekStart, timezone: TZ, target: { protein: 95, fiber: 25 }, diet });
     const during = [
       ...meals,
-      { id: "new", loggedAt: "2026-11-09T02:30:00Z", mealType: "breakfast", foods: [], ...macro(400, 40, 4) } as GuidanceMealRow,
+      { id: "new", loggedAt: "2026-11-09T02:30:00Z", mealType: "breakfast", photoUrl: null, foods: [], ...macro(400, 40, 4) } as GuidanceMealRow,
     ];
     const after = habitOptions({ meals: during, summaries: summariesFor(during), weekStart, timezone: TZ, target: { protein: 95, fiber: 25 }, diet });
     expect(after).toEqual(before);
@@ -454,10 +454,10 @@ describe("the weekly habit", () => {
 
   it("counts only meals with a clear result: a breakfast with no protein estimate isn't a success", () => {
     const meals: GuidanceMealRow[] = [
-      { id: "a", loggedAt: "2026-11-09T02:30:00Z", mealType: "breakfast", foods: [], ...macro(400, 24, 4) },
-      { id: "b", loggedAt: "2026-11-10T02:30:00Z", mealType: "breakfast", foods: [], ...macro(400, 12, 4) },
-      { id: "c", loggedAt: "2026-11-11T02:30:00Z", mealType: "breakfast", foods: [], ...macro(400, 0, 4), totalProteinMin: null, totalProteinMax: null },
-      { id: "d", loggedAt: "2026-11-11T07:30:00Z", mealType: "lunch", foods: [], ...macro(400, 40, 4) },
+      { id: "a", loggedAt: "2026-11-09T02:30:00Z", mealType: "breakfast", photoUrl: null, foods: [], ...macro(400, 24, 4) },
+      { id: "b", loggedAt: "2026-11-10T02:30:00Z", mealType: "breakfast", photoUrl: null, foods: [], ...macro(400, 12, 4) },
+      { id: "c", loggedAt: "2026-11-11T02:30:00Z", mealType: "breakfast", photoUrl: null, foods: [], ...macro(400, 0, 4), totalProteinMin: null, totalProteinMax: null },
+      { id: "d", loggedAt: "2026-11-11T07:30:00Z", mealType: "lunch", photoUrl: null, foods: [], ...macro(400, 40, 4) },
     ];
     const p = habitProgress({ key: "protein_breakfast", variant: "standard", meals, summaries: [], weekStart, today: "2026-11-12", timezone: TZ });
     expect(p).toEqual({ eligible: 2, successes: 1, unclear: 1, marks: [true, false], noun: "breakfasts" });

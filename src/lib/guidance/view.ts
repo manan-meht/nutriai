@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { NutritionGoal } from "@nutriai/health-scoring";
+import { signMealPhotoBatch } from "@nutriai/nutrition-core";
 
 import { GUIDANCE_ENABLED } from "@/lib/billing/feature-flags";
 
@@ -163,13 +164,17 @@ export async function loadGuidanceEntry(
 // One literal, not a concatenation: supabase-js parses the select string at
 // the type level, and a concatenated `string` defeats it.
 const MEAL_COLUMNS =
-  "id, logged_at, meal_type, foods, total_calories_min, total_calories_max, total_protein_min, total_protein_max, total_carbs_min, total_carbs_max, total_fat_min, total_fat_max, total_fiber_min, total_fiber_max";
+  "id, logged_at, meal_type, foods, total_calories_min, total_calories_max, total_protein_min, total_protein_max, total_carbs_min, total_carbs_max, total_fat_min, total_fat_max, total_fiber_min, total_fiber_max, image_url";
 
 /** A confirmed meal plus what was in it, for screens that show the person
  * exactly what they ate. */
 export interface GuidanceMealRow extends ConfirmedMealRow {
   mealType: string | null;
   foods: Array<{ name: string; quantity: string | null }>;
+  /** A signed link to the meal's photo, good for an hour. Null when the
+   * meal has no photo, or for a caller that didn't ask for photos. Never
+   * the stored value: the bucket is private, so that wouldn't open. */
+  photoUrl: string | null;
 }
 
 /** A meal_logs row as daily-totals wants it. Missing values stay null:
@@ -186,6 +191,7 @@ function toConfirmedMeal(m: Record<string, unknown>): GuidanceMealRow {
         const quantity = f.visible_quantity || f.quantity;
         return { name: String(f.name), quantity: typeof quantity === "string" && quantity ? quantity : null };
       }),
+    photoUrl: null,
     id: String(m.id),
     loggedAt: String(m.logged_at),
     totalCaloriesMin: n(m.total_calories_min),
@@ -227,17 +233,24 @@ export async function loadTargetRows(db: SupabaseClient, contactId: string, cont
   }));
 }
 
+/** `photos` signs each meal's photo, for screens that show the meals.
+ * Off by default: WhatsApp replies and totals only need the numbers. */
 export async function loadMealRows(
   db: SupabaseClient,
   contactId: string,
   contactType: GuidanceContactType,
-  sinceIso: string
+  sinceIso: string,
+  opts: { photos?: boolean } = {}
 ): Promise<GuidanceMealRow[]> {
   // meal_logs predates Guidance and names a coach client client_id, not
   // gym_client_id as the Guidance tables do.
   const mealColumn = contactType === "gym" ? "client_id" : "adults_contact_id";
   const { data } = await db.from("meal_logs").select(MEAL_COLUMNS).eq(mealColumn, contactId).gte("logged_at", sinceIso);
-  return ((data ?? []) as Record<string, unknown>[]).map(toConfirmedMeal);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const meals = rows.map(toConfirmedMeal);
+  if (!opts.photos) return meals;
+  const photos = await signMealPhotoBatch(db, rows.map((m) => (typeof m.image_url === "string" ? m.image_url : null)));
+  return meals.map((meal, i) => ({ ...meal, photoUrl: photos[i] }));
 }
 
 /** Today's totals against the target that applies today, or null when no
@@ -347,10 +360,12 @@ const HISTORY_DAYS = 400;
  * hide.
  *
  * For a page that has already checked the viewer may see this contact.
+ * `photos: false` skips signing the meal photos, for a caller that only
+ * reads the numbers or the suggestions.
  */
 export async function loadGuidanceDashboard(
   db: SupabaseClient,
-  params: { contactId: string; contactType?: GuidanceContactType; now?: Date }
+  params: { contactId: string; contactType?: GuidanceContactType; now?: Date; photos?: boolean }
 ): Promise<GuidanceDashboard | null> {
   if (!GUIDANCE_ENABLED) return null;
   const contactType = params.contactType ?? "adults";
@@ -373,7 +388,7 @@ export async function loadGuidanceDashboard(
   // A day's meals can start up to 14 hours before UTC midnight; a day of
   // slack keeps the first day whole in any timezone.
   const since = new Date(Date.parse(`${from}T00:00:00Z`) - 24 * 60 * 60 * 1000).toISOString();
-  const meals = await loadMealRows(db, params.contactId, contactType, since);
+  const meals = await loadMealRows(db, params.contactId, contactType, since, { photos: params.photos ?? true });
 
   const weekStart = periodFor("week", date).start;
   const [prefs, prefill, weights, planRows, habits, profile] = await Promise.all([

@@ -35,6 +35,7 @@ import type { GuidanceDashboard, NutritionGoal, PeriodKind } from '@/lib/guidanc
 import { HabitProgressCard } from './guidance-habit-cards';
 import { MicronutrientCard } from './guidance-micronutrients';
 import { MealDetail } from './guidance-today-tab';
+import { useFreshPhotoLinks } from './meal-photo';
 import { Card, Chevron, ErrorLine, GText, QuietButton, Segmented, styles as ui } from './ui';
 import { useGuidanceAction, type GuidanceActions } from './use-guidance';
 
@@ -376,6 +377,7 @@ function DailyDetails({
   // The whole history since Guidance started, not just the selected
   // period: this is where "View meal history" leads.
   const [shown, setShown] = useState(HISTORY_PAGE);
+  useFreshPhotoLinks(open ? shown : 0, guidance.generatedAt);
   const all = useMemo(() => [...summaries].sort((a, b) => b.date.localeCompare(a.date)), [summaries]);
   const days = all.slice(0, shown);
   const mealsOn = (date: string) => guidance.meals.filter((m) => localDate(m.loggedAt, guidance.timezone) === date);

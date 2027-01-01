@@ -203,6 +203,75 @@ describe("the dashboard in Guidance mode", () => {
   });
 });
 
+describe("meal photos in the history", () => {
+  /** The shared tables plus a private photo bucket. `sign` answers for each
+   * path asked for, and `requests` records the batches. */
+  function withBucket(data: GuidanceRows, sign: (path: string) => string | null = (p) => `https://signed.example/${p}?token=t`) {
+    const requests: string[][] = [];
+    const db = Object.assign(makeGuidanceDb(data), {
+      storage: {
+        from: (bucket: string) => ({
+          createSignedUrls: async (paths: string[]) => {
+            expect(bucket).toBe("meal-photos");
+            requests.push(paths);
+            return { data: paths.map((path) => ({ path, signedUrl: sign(path), error: sign(path) ? null : "not found" })), error: null };
+          },
+        }),
+      },
+    });
+    return { db, requests };
+  }
+
+  const photoOf = (dashboard: Awaited<ReturnType<typeof loadGuidanceDashboard>>, id: string) =>
+    dashboard?.meals.find((m) => m.id === id)?.photoUrl;
+
+  it("gives each meal with a photo a signed link, whichever way the photo was stored", async () => {
+    const data = rows();
+    data.meal_logs[0].image_url = "kamlesh/poha.jpg";
+    data.meal_logs[1].image_url = "https://x.supabase.co/storage/v1/object/public/meal-photos/kamlesh/old-lunch.jpg";
+    const { db, requests } = withBucket(data);
+    const dashboard = await loadGuidanceDashboard(db, { contactId: KAMLESH, now });
+    expect(photoOf(dashboard, "m1")).toBe("https://signed.example/kamlesh/poha.jpg?token=t");
+    expect(photoOf(dashboard, "m0")).toBe("https://signed.example/kamlesh/old-lunch.jpg?token=t");
+    // One storage request for the lot, for this person's photos only.
+    expect(requests).toEqual([["kamlesh/poha.jpg", "kamlesh/old-lunch.jpg"]]);
+  });
+
+  it("does the same for a coach client", async () => {
+    const data = rows();
+    data.meal_logs[2].image_url = "ravi/oats.jpg";
+    const dashboard = await loadGuidanceDashboard(withBucket(data).db, { contactId: RAVI, contactType: "gym", now });
+    expect(photoOf(dashboard, "r1")).toBe("https://signed.example/ravi/oats.jpg?token=t");
+  });
+
+  it("shows a meal without its photo when there is none or it can't be signed, never the stored path", async () => {
+    const data = rows();
+    data.meal_logs[0].image_url = "kamlesh/deleted.jpg";
+    const missing = await loadGuidanceDashboard(withBucket(data, () => null).db, { contactId: KAMLESH, now });
+    expect(photoOf(missing, "m1")).toBeNull();
+    expect(photoOf(missing, "m0")).toBeNull();
+    expect(JSON.stringify(missing)).not.toContain("kamlesh/deleted.jpg");
+
+    // Storage down altogether (here, no storage client): the day still loads.
+    const down = await loadGuidanceDashboard(makeGuidanceDb(data), { contactId: KAMLESH, now });
+    expect(down?.meals).toHaveLength(2);
+    expect(photoOf(down, "m1")).toBeNull();
+  });
+
+  it("signs a long history in batches, and nothing for a caller that doesn't show meals", async () => {
+    const data = rows();
+    data.meal_logs = Array.from({ length: 230 }, (_, i) => ({ ...data.meal_logs[0], id: `b${i}`, image_url: `kamlesh/${i}.jpg` }));
+    const many = withBucket(data);
+    const dashboard = await loadGuidanceDashboard(many.db, { contactId: KAMLESH, now });
+    expect(many.requests.map((r) => r.length)).toEqual([100, 100, 30]);
+    expect(photoOf(dashboard, "b229")).toBe("https://signed.example/kamlesh/229.jpg?token=t");
+
+    const none = withBucket(data);
+    await loadGuidanceDashboard(none.db, { contactId: KAMLESH, now, photos: false });
+    expect(none.requests).toEqual([]);
+  });
+});
+
 describe("the family overview in Guidance mode", () => {
   it("knows which people are in Guidance, so their cards drop the Food Balance Score", async () => {
     const r = rows();

@@ -96,6 +96,11 @@ const MENUS: Record<string, Array<{ name: string; quantity: string | null }>> = 
   ],
 };
 
+/** A drawn plate standing in for a meal photo. Breakfasts go without one, as
+ * a meal logged in words does. */
+const SAMPLE_PHOTO =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAMAAABg3Am1AAAADFBMVEXw7ujWnjxgllR4XEbTSMf6AAAAm0lEQVR42u3WSw6AIAwE0Gm9/50lIUFaPnYwysZZz1sBLTjIYAtASQTA5QagkwnAICMABAR6fUnRlJ5A05cczWkEXF/EgkI88P0LOIFBvwJWGCB9oC1o+wbUogIyBuoAYgAWyAzoM4AoQA1kDvQH3wDm4N6/S/z1ph8Q/0TpIcCPGXqQ8aOSH8b8uOcXCr+y+KW4sHYXFvv+z8kJvwcPZ5jIZ0wAAAAASUVORK5CYII=';
+
 function mealsFor(date: string, [count, protein, kcal, fibre]: DaySpec): GuidanceMealRow[] {
   return SLOT_TIMES.slice(0, count).map(([slot, time], i) => {
     const p = protein / count;
@@ -107,6 +112,7 @@ function mealsFor(date: string, [count, protein, kcal, fibre]: DaySpec): Guidanc
       loggedAt: `${date}T${time}:00Z`,
       mealType: slot,
       foods: MENUS[slot],
+      photoUrl: slot === 'breakfast' ? null : SAMPLE_PHOTO,
       totalCaloriesMin: Math.round(k * 0.9),
       totalCaloriesMax: Math.round(k * 1.1),
       totalProteinMin: Math.round(p) - 2,

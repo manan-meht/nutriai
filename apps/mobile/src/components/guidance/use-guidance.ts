@@ -60,6 +60,7 @@ export function guidanceActionsFor(subject: GuidanceSubject): GuidanceActions {
  * holds it. The default does nothing (a read-only or preview render). */
 const GuidanceRefreshContext = createContext<() => void>(() => {});
 export const GuidanceRefreshProvider = GuidanceRefreshContext.Provider;
+export const useGuidanceRefresh = () => useContext(GuidanceRefreshContext);
 
 export const GENERIC_ERROR = "That didn't work. Please try again.";
 

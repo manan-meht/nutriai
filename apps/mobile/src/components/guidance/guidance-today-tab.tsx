@@ -20,6 +20,7 @@ import type { GuidanceDashboard, GuidanceMealRow, NutrientKey } from '@/lib/guid
 
 import { GuidanceNextMeal } from './guidance-next-meal';
 import { HabitTodayCard } from './guidance-habit-cards';
+import { MealPhoto, useFreshPhotoLinks } from './meal-photo';
 import { Card, Chevron, ErrorLine, GText, NutrientRow, QuietButton, styles as ui } from './ui';
 import { useGuidanceAction, type GuidanceActions } from './use-guidance';
 
@@ -27,22 +28,26 @@ import { useGuidanceAction, type GuidanceActions } from './use-guidance';
 // web's GuidanceTodayTab.tsx. The next-meal card is the one light surface on
 // the page, so it reads first.
 
+/** What was in a meal, beside its photo when it has one. */
 export function MealDetail({ meal }: { meal: GuidanceMealRow }) {
   return (
-    <View style={{ gap: 6 }}>
-      {meal.foods.length > 0 && (
-        <View style={{ gap: 2 }}>
-          {meal.foods.map((f, i) => (
-            <GText key={i} variant="small" tone="secondary">
-              {f.name}
-              {f.quantity ? <GText variant="small" tone="muted">{` · ${f.quantity}`}</GText> : null}
-            </GText>
-          ))}
-        </View>
-      )}
-      <GText variant="small" style={ui.tabular}>
-        {mealValuesLine(meal)}
-      </GText>
+    <View style={styles.mealDetail}>
+      <MealPhoto url={meal.photoUrl} mealId={meal.id} label={mealLabel(meal.mealType)} />
+      <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+        {meal.foods.length > 0 && (
+          <View style={{ gap: 2 }}>
+            {meal.foods.map((f, i) => (
+              <GText key={i} variant="small" tone="secondary">
+                {f.name}
+                {f.quantity ? <GText variant="small" tone="muted">{` · ${f.quantity}`}</GText> : null}
+              </GText>
+            ))}
+          </View>
+        )}
+        <GText variant="small" style={ui.tabular}>
+          {mealValuesLine(meal)}
+        </GText>
+      </View>
     </View>
   );
 }
@@ -145,6 +150,7 @@ function TodaySoFar({ guidance, actions }: { guidance: GuidanceDashboard; action
 
 function RecentMeal({ guidance }: { guidance: GuidanceDashboard }) {
   const [open, setOpen] = useState(false);
+  useFreshPhotoLinks(open ? 1 : 0, guidance.generatedAt);
   const meal = guidance.meals[0];
   if (!meal) return null;
   const when = mealWhen(meal.loggedAt, guidance.date, guidance.timezone);
@@ -175,7 +181,7 @@ function RecentMeal({ guidance }: { guidance: GuidanceDashboard }) {
         <View style={ui.divider}>
           <MealDetail meal={meal} />
           <GText variant="caption" tone="muted" style={{ marginTop: 8 }}>
-            Estimated from the photo; portions are approximate.
+            {meal.photoUrl ? 'Estimated from the photo; portions are approximate.' : 'These are estimates; portions are approximate.'}
           </GText>
         </View>
       )}
@@ -249,5 +255,6 @@ const styles = StyleSheet.create({
   heroTitle: { fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.3, color: GM.heroText, marginTop: 6 },
   heroSub: { fontSize: 16, lineHeight: 22, color: GM.heroTextSecondary, marginTop: 4 },
   skipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 8 },
+  mealDetail: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   recentRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: GM_TAP },
 });
