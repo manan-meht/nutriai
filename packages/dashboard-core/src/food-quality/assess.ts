@@ -143,6 +143,27 @@ function fromDecision(
   };
 }
 
+/** Every cue the rules look for, so a message can be reduced to them. */
+const ALL_CUES: string[][] = [
+  ...CUE_PHRASES.flatMap((c) => c.phrases),
+  ...[...AMBIGUITIES, UNRECOGNISED_FOOD].flatMap((a) => a.options.flatMap((o) => o.cues.map(foodTokens))),
+];
+
+/**
+ * The words in a message that bear on how the food was made ("homemade",
+ * "with sugar", a chain's name), and nothing else of it. This is what is
+ * kept with the meal, so it can be worked out again without keeping what
+ * the person wrote. Null when there are none.
+ */
+export function preparationCues(message: string | null | undefined): string | null {
+  if (!message) return null;
+  const tokens = foodTokens(message);
+  const found = ALL_CUES.filter((p) => findPhrase(tokens, p) >= 0).sort((a, b) => b.length - a.length);
+  // "with sugar" makes a separate "sugar" redundant.
+  const kept = found.filter((p, i) => !found.slice(0, i).some((longer) => findPhrase(longer, p) >= 0));
+  return kept.length ? kept.map((p) => p.join(" ")).join(", ").slice(0, 300) : null;
+}
+
 const clampShare = (n: number) => Math.min(1, Math.max(0, n));
 
 /** Which option of an ambiguous food the evidence points to. */
@@ -704,4 +725,44 @@ function mealReason(components: FoodQualityComponent[], discretionary: number, u
   }
   if (sentences.length === 0) sentences.push(components.length ? "Nothing in this meal counts towards the discretionary budget." : "There's nothing to classify in this meal yet.");
   return sentences.join(" ");
+}
+
+/** Changes one component of an already classified meal and adds it up
+ * again, leaving the others exactly as they were. Used when the meal was
+ * classified with an earlier framework version: correcting one food must not
+ * quietly move the rest of an old report to the new rules. */
+export function correctStoredMeal(quality: MealFoodQuality, override: FoodQualityOverride): MealFoodQuality {
+  const components = quality.components.map((c): FoodQualityComponent => {
+    if (c.key !== override.componentKey) return c;
+    const share = override.category === "MIXED" ? clampShare(override.discretionaryShare ?? 0.5) : countsFully(override.category);
+    return {
+      ...c,
+      category: override.category,
+      novaGroup: override.novaGroup ?? c.novaGroup,
+      discretionaryType: share > 0 ? (override.discretionaryType ?? c.discretionaryType ?? "other") : null,
+      discretionaryCalories: Math.round(c.calories * share),
+      unknownCalories: 0,
+      confidence: "HIGH",
+      source: override.by === "coach" ? "COACH_CORRECTED" : "USER_CORRECTED",
+      reason: override.by === "coach" ? "Corrected by the coach." : "Corrected by hand.",
+    };
+  });
+  const sumOf = (pick: (c: FoodQualityComponent) => number) => components.reduce((s, c) => s + pick(c), 0);
+  const total = quality.totalCalories;
+  const discretionary = sumOf((c) => c.discretionaryCalories);
+  const unknown = sumOf((c) => c.unknownCalories);
+  return {
+    ...quality,
+    classification: mealClassification(components, total, discretionary, unknown),
+    discretionaryCalories: discretionary,
+    unknownCalories: unknown,
+    upfCalories: sumOf((c) => (c.novaGroup === 4 ? c.calories : 0)),
+    novaUnknownCalories: sumOf((c) => (c.novaGroup == null ? c.calories : 0)),
+    alcoholCalories: sumOf((c) => (c.discretionaryType === "alcohol" ? c.discretionaryCalories : 0)),
+    confidence: mealConfidence(components, total, unknown, materialityThreshold(null)),
+    source: mealSource(components),
+    reason: mealReason(components, discretionary, unknown),
+    components,
+    question: quality.question?.componentKey === override.componentKey ? null : quality.question,
+  };
 }

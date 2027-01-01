@@ -2,6 +2,7 @@ import { validateEndUserSessionToken } from "@nutriai/end-user-core";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { FOOD_QUALITY_COACH_OPS, FOOD_QUALITY_OPS } from "@/lib/food-quality/requests";
 import type { GuidanceContactType } from "@/lib/guidance/authorization";
 import type { GuidanceRequest } from "@/lib/guidance/request-actor";
 import {
@@ -48,6 +49,12 @@ import { createServiceClient } from "@/lib/supabase/server";
 //   POST me/<op>  { ...input }   the day-to-day ops and off. Not propose,
 //        confirm or adjust: the app offers no setup on that screen, and a
 //        coach client's numbers are their coach's to set.
+//
+// Food Quality (lib/food-quality) answers here too, as POST fq-* ops, so it
+// needs no route file of its own (each costs over half a megabyte of Worker
+// bundle). It works in Tracking as well as Guidance. Its three ops about all
+// of a coach's clients take their clients from the account, and ignore the id
+// in the request.
 
 export const dynamic = "force-dynamic";
 
@@ -119,6 +126,7 @@ async function getOwnState(request: NextRequest) {
 type Handler = (db: ReturnType<typeof createServiceClient>, r: GuidanceRequest, contactId: string, body: Record<string, unknown>) => Promise<unknown>;
 
 const OPS: Record<string, Handler> = {
+  ...FOOD_QUALITY_OPS,
   propose: (db, r, id, b) => proposeGuidanceRequest(db, r, id, b.answers),
   confirm: (db, r, id, b) => confirmGuidanceRequest(db, r, id, b.answers),
   off: (db, r, id) => returnToTrackingRequest(db, r, id),
@@ -136,6 +144,7 @@ const OPS: Record<string, Handler> = {
 
 /** What the tracked person may do from their own code-signed-in screen. */
 const OWN_OPS = new Set([
+  ...Object.keys(FOOD_QUALITY_OPS),
   "off",
   "plan",
   "cancel-plan",
@@ -169,12 +178,16 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { contactId, ...ownRequest } = own;
     return json(await handler(createServiceClient(), ownRequest, contactId, body));
   }
-  const handler = OPS[op.join("/")];
-  if (!handler) return json({ error: "not_found" }, 404);
+  const name = op.join("/");
+  const handler = Object.hasOwn(OPS, name) ? OPS[name] : undefined;
+  const coachHandler = Object.hasOwn(FOOD_QUALITY_COACH_OPS, name) ? FOOD_QUALITY_COACH_OPS[name as keyof typeof FOOD_QUALITY_COACH_OPS] : undefined;
+  if (!handler && !coachHandler) return json({ error: "not_found" }, 404);
   const profileId = await caller(request);
   if (!profileId) return json({ error: "unauthorized" }, 401);
   const body = await readBody(request);
   if (!body) return json({ error: "bad_request" }, 400);
+  if (coachHandler) return json(await coachHandler(createServiceClient(), profileId, body));
+  if (!handler) return json({ error: "not_found" }, 404);
   const contactType = contactTypeOf(body.type);
   if (!contactType || typeof body.id !== "string") return json({ error: "bad_request" }, 400);
   const result = await handler(createServiceClient(), { actor: { kind: "caregiver", profileId }, contactType }, body.id, body);

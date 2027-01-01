@@ -38,6 +38,12 @@ export interface GuidanceRows {
   profiles?: Row[];
   /** Who has paused sharing. Optional: absent means nobody. */
   end_user_access_settings?: Row[];
+  /** Migration 0072, Food Quality. Optional: absent means none. */
+  food_quality_goals?: Row[];
+  food_quality_coach_defaults?: Row[];
+  food_quality_analyses?: Row[];
+  food_quality_overrides?: Row[];
+  food_quality_food_rules?: Row[];
 }
 
 type Table = keyof GuidanceRows;
@@ -57,7 +63,13 @@ const SUBJECT_TABLES: Table[] = [
   "nutrition_meal_plans",
   "nutrition_meal_skips",
   "nutrition_habits",
+  "food_quality_goals",
+  "food_quality_analyses",
+  "food_quality_overrides",
+  "food_quality_food_rules",
 ];
+const PEOPLE = ["self", "person", "caregiver", "coach"];
+const COUNTABLE = ["WHOLE_FOOD", "TRADITIONAL_PREPARATION", "FUNCTIONAL_PROCESSED", "DISCRETIONARY", "MIXED"];
 const CHANNELS = ["self_account", "end_user_session", "whatsapp", "caregiver", "coach"];
 const SLOTS = ["breakfast", "lunch", "snack", "dinner"];
 
@@ -129,6 +141,31 @@ function violation(table: Table, after: Row[]): DbError | null {
       }
     }
   }
+  // 0072. scripts/food-quality/verify-migration.sh checks the real ones.
+  const check = (name: string): DbError => ({ code: "23514", message: `violates check constraint "${name}"` });
+  if (table === "food_quality_goals") {
+    for (const r of after) {
+      const pct = Number(r.target_percentage);
+      if (!(pct >= 1 && pct <= 100)) return check("food_quality_goals_target_percentage_check");
+      if (r.effective_to != null && String(r.effective_to) < String(r.effective_from)) return check("food_quality_goals_range");
+      if (!PEOPLE.includes(String(r.set_by))) return check("food_quality_goals_set_by_check");
+    }
+    if (duplicated(after.filter((r) => r.effective_to == null), subjectOf)) return { code: "23505", message: 'duplicate key value violates unique constraint "food_quality_goals_one_open"' };
+  }
+  if (table === "food_quality_analyses") {
+    for (const r of after) {
+      if (Number(r.discretionary_kcal) + Number(r.unknown_kcal) > Number(r.total_kcal)) return check("food_quality_analyses_parts");
+      if (!["none", "open", "answered", "skipped"].includes(String(r.question_status))) return check("food_quality_analyses_question_status_check");
+      if (r.original == null) return { code: "23502", message: 'null value in column "original"' };
+    }
+    if (duplicated(after, (r) => String(r.meal_log_id))) return { code: "23505", message: 'duplicate key value violates unique constraint "food_quality_analyses_pkey"' };
+  }
+  if (table === "food_quality_overrides" || table === "food_quality_food_rules") {
+    for (const r of after) {
+      if (!COUNTABLE.includes(String(r.category))) return check(`${table}_category_check`);
+      if (!PEOPLE.includes(String(r.changed_by ?? r.set_by))) return check(`${table}_by_check`);
+    }
+  }
   if (table === "nutrition_guidance") {
     for (const r of after) {
       const meals = r.meals_per_day;
@@ -156,8 +193,27 @@ export function makeGuidanceDb(rows: GuidanceRows, failing: FailingWrites = []):
 
   function query(table: Table) {
     let working = tableRows(table);
+    let ordered = false;
+    /** meal_logs reads may embed the meal's one classification. */
+    const embedded = (r: Row): Row =>
+      table === "meal_logs" ? { ...r, food_quality_analyses: (rows.food_quality_analyses ?? []).find((a) => a.meal_log_id === r.id) ?? null } : r;
     const chain = {
       select: () => chain,
+      lte: (col: string, val: string) => {
+        working = working.filter((r) => String(r[col]) <= val);
+        return chain;
+      },
+      order: (col: string, opts?: { ascending?: boolean }) => {
+        // The first order() decides; later ones only break ties.
+        const sign = opts?.ascending === false ? -1 : 1;
+        if (!ordered) working = [...working].sort((a, b) => sign * String(a[col] ?? "").localeCompare(String(b[col] ?? "")));
+        ordered = true;
+        return chain;
+      },
+      range: (from: number, to: number) => {
+        working = working.slice(from, to + 1);
+        return chain;
+      },
       eq: (col: string, val: unknown) => {
         working = working.filter((r) => r[col] === val);
         return chain;
@@ -178,8 +234,14 @@ export function makeGuidanceDb(rows: GuidanceRows, failing: FailingWrites = []):
         working = working.slice(0, n);
         return chain;
       },
-      maybeSingle: () => Promise.resolve({ data: working[0] ?? null, error: null }),
-      then: (resolve: (v: Result) => void) => resolve({ data: working, error: null }),
+      maybeSingle: () => {
+        const error = injected(table, "select");
+        return Promise.resolve({ data: error ? null : working[0] ? embedded(working[0]) : null, error });
+      },
+      then: (resolve: (v: Result) => void) => {
+        const error = injected(table, "select");
+        return resolve({ data: error ? null : working.map(embedded), error });
+      },
     };
     return chain;
   }
@@ -202,7 +264,18 @@ export function makeGuidanceDb(rows: GuidanceRows, failing: FailingWrites = []):
           }),
         };
       },
-      upsert: (row: Row, opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
+      upsert: (given: Row | Row[], opts?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
+        if (Array.isArray(given)) {
+          const key = opts?.onConflict ?? "id";
+          const next = [...tableRows(table)];
+          for (const row of given) {
+            const at = next.findIndex((r) => r[key] === row[key]);
+            if (at < 0) next.push({ ...row });
+            else if (!opts?.ignoreDuplicates) next[at] = { ...next[at], ...row };
+          }
+          return Promise.resolve(commit(table, "upsert", next));
+        }
+        const row = given;
         // ON CONFLICT on the columns named, as PostgREST does. A row whose
         // conflict column is null never matches, as with a real unique key.
         const keys = (opts?.onConflict ?? "adults_contact_id").split(",").map((k) => k.trim());

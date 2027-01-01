@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  applyCoachFoodQualityDefault,
   getClients as getClientsCore,
   getRemovedClients as getRemovedClientsCore,
   getClientDetails as getClientDetailsCore,
@@ -92,6 +93,9 @@ export async function addClient(
     return { error: "You've reached this month's limit for adding new clients." };
   }
   if (error || !client) return { error: error?.message ?? "Failed to add client" };
+
+  // The coach's default Food Quality target, if they've set one.
+  await applyCoachFoodQualityDefault(createServiceClient(), { clientId: client.id, coachProfileId: trainerId });
 
   return { clientId: client.id };
 }

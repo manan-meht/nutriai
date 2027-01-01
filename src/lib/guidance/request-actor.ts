@@ -29,7 +29,12 @@ export interface GuidanceRequest {
   contactType: GuidanceContactType;
 }
 
-export async function resolveGuidanceActor(surface: unknown): Promise<GuidanceRequest | null> {
+export async function resolveGuidanceActor(
+  surface: unknown,
+  /** Also accept a coach client's own session under my_progress. Food
+   * Quality asks for this; Guidance doesn't (see below). */
+  opts: { coachClients?: boolean } = {}
+): Promise<GuidanceRequest | null> {
   if (surface === "account" || surface === "coach") {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -44,9 +49,9 @@ export async function resolveGuidanceActor(surface: unknown): Promise<GuidanceRe
     // Family contacts only. A coach client's session would name a
     // gym_clients row; their coach turns Guidance on for them, and no
     // /my-progress screen offers it to them yet.
-    if (!session || session.contactType !== "adults") return null;
+    if (!session || (session.contactType !== "adults" && !(opts.coachClients && session.contactType === "gym"))) return null;
     if (!(await hasAcceptedConsent(session.contactId))) return null;
-    return { actor: { kind: "end_user_session", contactId: session.contactId }, contactType: "adults" };
+    return { actor: { kind: "end_user_session", contactId: session.contactId }, contactType: session.contactType === "gym" ? "gym" : "adults" };
   }
 
   return null;

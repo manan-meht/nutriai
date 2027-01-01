@@ -8,3 +8,4 @@ export * from "./storage";
 export * from "./sharing";
 export * from "./macro-summary";
 export * from "./timezone";
+export * from "./food-quality";
