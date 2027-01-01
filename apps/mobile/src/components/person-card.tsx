@@ -42,6 +42,7 @@ export function PersonCard({
   onPress,
   onLongPress,
   dimmed,
+  sharingPaused,
   invite,
 }: {
   fullName: string;
@@ -70,6 +71,8 @@ export function PersonCard({
   /** Used for the collapsed "removed" section — same card, visually
    * de-emphasized, read-only (no onLongPress passed there). */
   dimmed?: boolean;
+  /** They've paused sharing, so the meals shown stop at that moment. */
+  sharingPaused?: boolean;
   /** adults-only — omitted entirely for gym clients (no WhatsApp invite
    * concept there) and whenever status is "connected". Mirrors the web
    * dashboard's list-level invite status/resend (AdultsDashboardClient.tsx)
@@ -271,7 +274,9 @@ export function PersonCard({
         )}
 
         <ThemedText type="small" themeColor="textSecondary" style={styles.meta}>
-          🍽️ {formatLastMeal(lastMealAt)} · {mealCount} meal{mealCount === 1 ? '' : 's'} logged
+          {sharingPaused
+            ? 'Sharing paused. New meals are hidden until they resume.'
+            : `🍽️ ${formatLastMeal(lastMealAt)} · ${mealCount} meal${mealCount === 1 ? '' : 's'} logged`}
         </ThemedText>
 
         {topRecommendation && (

@@ -5,5 +5,6 @@ export * from "./adults";
 export * from "./gym";
 export * from "./entitlements";
 export * from "./storage";
+export * from "./sharing";
 export * from "./macro-summary";
 export * from "./timezone";

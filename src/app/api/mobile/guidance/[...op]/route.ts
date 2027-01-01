@@ -110,7 +110,9 @@ async function getOwnState(request: NextRequest) {
   const view = await loadGuidanceView(db, { contactId: own.contactId, contactType: own.contactType, actor: own.actor });
   if (view.kind === "not_found") return json({ error: "not_found" }, 404);
   const dashboard =
-    view.kind === "active" ? await loadGuidanceDashboard(db, { contactId: own.contactId, contactType: own.contactType }) : null;
+    view.kind === "active"
+      ? await loadGuidanceDashboard(db, { contactId: own.contactId, contactType: own.contactType, ownView: true })
+      : null;
   return json({ view, dashboard });
 }
 

@@ -12,6 +12,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { api, type AdultsContact } from '@/lib/api';
 import { NUTRITION_GOAL_LABELS } from '@/lib/goals';
 import type { InviteStatus } from '@/lib/invite-status';
+import { sharingPausedNotice } from '@nutriai/dashboard-core';
 
 // Matches NUTRITION_GOAL_LABELS' keys (src/lib/goals.ts) — mirrors the web
 // dashboard's GoalChip.tsx so the same goal shows the same emoji on both
@@ -298,6 +299,12 @@ export function FamilyHealthCard({
             </ThemedText>
           </View>
         </View>
+
+        {contact.sharingPausedAt && (
+          <ThemedText type="small" themeColor="textSecondary">
+            {sharingPausedNotice(contact.fullName.split(' ')[0], contact.sharingPausedAt, contact.timezone)}
+          </ThemedText>
+        )}
 
         {invite && (
           <View style={[styles.inviteBox, { backgroundColor: theme.backgroundSelected }]}>

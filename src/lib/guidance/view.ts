@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { NutritionGoal } from "@nutriai/health-scoring";
-import { signMealPhotoBatch } from "@nutriai/nutrition-core";
+import { signMealPhotoBatch, withoutPausedMeals } from "@nutriai/nutrition-core";
 
 import { GUIDANCE_ENABLED } from "@/lib/billing/feature-flags";
 
@@ -42,6 +42,7 @@ import type { DietaryProfile } from "@/lib/dietary-profile/types";
 import { guidanceHistory, mealImpacts, type GuidanceDay, type MealImpact } from "./meal-impact";
 import type { ProposedTargets } from "./policy";
 import { loadReleaseState, type ReleaseState } from "./release";
+import { sharingPauseFor } from "./sharing";
 
 // What the Guidance screen shows, decided on the server.
 //
@@ -234,19 +235,20 @@ export async function loadTargetRows(db: SupabaseClient, contactId: string, cont
 }
 
 /** `photos` signs each meal's photo, for screens that show the meals.
- * Off by default: WhatsApp replies and totals only need the numbers. */
+ * Off by default: WhatsApp replies and totals only need the numbers.
+ * `pausedAt` leaves out what "Pause sharing" hides from this viewer. */
 export async function loadMealRows(
   db: SupabaseClient,
   contactId: string,
   contactType: GuidanceContactType,
   sinceIso: string,
-  opts: { photos?: boolean } = {}
+  opts: { photos?: boolean; pausedAt?: string | null } = {}
 ): Promise<GuidanceMealRow[]> {
   // meal_logs predates Guidance and names a coach client client_id, not
   // gym_client_id as the Guidance tables do.
   const mealColumn = contactType === "gym" ? "client_id" : "adults_contact_id";
   const { data } = await db.from("meal_logs").select(MEAL_COLUMNS).eq(mealColumn, contactId).gte("logged_at", sinceIso);
-  const rows = (data ?? []) as Record<string, unknown>[];
+  const rows = withoutPausedMeals((data ?? []) as Array<Record<string, unknown> & { logged_at: string }>, opts.pausedAt);
   const meals = rows.map(toConfirmedMeal);
   if (!opts.photos) return meals;
   const photos = await signMealPhotoBatch(db, rows.map((m) => (typeof m.image_url === "string" ? m.image_url : null)));
@@ -334,6 +336,11 @@ export interface GuidanceDashboard {
   weights: Array<{ measuredAt: string; weightKg: number }>;
   /** The WhatsApp chat meals are logged in, when the number is configured. */
   logMealHref: string | null;
+  /** When the person paused sharing, for someone else's view of them. What
+   * they've logged since is in none of the fields here, `today` and
+   * `nextSteps` are null because there's nothing current to show, and
+   * `history` stops at the pause. Always null in their own view. */
+  sharingPausedAt: string | null;
   /** Meals confirmed skipped since Guidance started, minus any slot a meal
    * was later logged for. They complete a day; they add no intake. */
   skips: SkippedMeal[];
@@ -362,10 +369,13 @@ const HISTORY_DAYS = 400;
  * For a page that has already checked the viewer may see this contact.
  * `photos: false` skips signing the meal photos, for a caller that only
  * reads the numbers or the suggestions.
+ * `ownView` is for the tracked person's own session. Without it a pause on
+ * sharing applies, so a caller that forgets to say who is looking hides
+ * meals rather than showing them.
  */
 export async function loadGuidanceDashboard(
   db: SupabaseClient,
-  params: { contactId: string; contactType?: GuidanceContactType; now?: Date; photos?: boolean }
+  params: { contactId: string; contactType?: GuidanceContactType; now?: Date; photos?: boolean; ownView?: boolean }
 ): Promise<GuidanceDashboard | null> {
   if (!GUIDANCE_ENABLED) return null;
   const contactType = params.contactType ?? "adults";
@@ -379,7 +389,10 @@ export async function loadGuidanceDashboard(
 
   const now = params.now ?? new Date();
   const date = localDate(now.toISOString(), facts.timezone);
-  const targets = await loadTargetRows(db, params.contactId, contactType);
+  const [targets, pausedAt] = await Promise.all([
+    loadTargetRows(db, params.contactId, contactType),
+    sharingPauseFor(db, facts, params.ownView ?? false),
+  ]);
   if (targets.length === 0) return null;
 
   const earliestAllowed = new Date(now.getTime() - HISTORY_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -388,7 +401,7 @@ export async function loadGuidanceDashboard(
   // A day's meals can start up to 14 hours before UTC midnight; a day of
   // slack keeps the first day whole in any timezone.
   const since = new Date(Date.parse(`${from}T00:00:00Z`) - 24 * 60 * 60 * 1000).toISOString();
-  const meals = await loadMealRows(db, params.contactId, contactType, since, { photos: params.photos ?? true });
+  const meals = await loadMealRows(db, params.contactId, contactType, since, { photos: params.photos ?? true, pausedAt });
 
   const weekStart = periodFor("week", date).start;
   const [prefs, prefill, weights, planRows, habits, profile] = await Promise.all([
@@ -410,14 +423,20 @@ export async function loadGuidanceDashboard(
   const mealsPerDay = typeof prefs.data?.meals_per_day === "number" ? prefs.data.meals_per_day : null;
   const expectedMealsPerDay = mealsPerDay ?? DEFAULT_MEALS_PER_DAY;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-  const skips = effectiveSkips(planRows.skips, meals, facts.timezone);
-  const history = guidanceHistory({ from, to: date, timezone: facts.timezone, meals, targets });
+  // History stops where sharing did. A later day with nothing in it would
+  // read as a day nobody logged; the day of the pause stays only if it has
+  // a meal from before it.
+  const pausedOn = pausedAt ? localDate(pausedAt, facts.timezone) : null;
+  const skips = effectiveSkips(planRows.skips, meals, facts.timezone).filter((s) => !pausedOn || s.date < pausedOn);
+  const history = guidanceHistory({ from, to: pausedOn ?? date, timezone: facts.timezone, meals, targets }).filter(
+    (d) => !pausedOn || d.date < pausedOn || d.totals.mealCount > 0
+  );
   const hour = Number(
     new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: facts.timezone }).format(now)
   );
   const whatsapp = process.env.TISTRA_WHATSAPP_NUMBER?.replace(/\D/g, "");
 
-  const todayTarget = targetForDate(targets, date);
+  const todayTarget = pausedAt ? null : targetForDate(targets, date);
   const todayTotals = todayTarget ? computeDailyTotals({ date, timezone: facts.timezone, meals, target: todayTarget }) : null;
   const sortedMeals = meals
     .filter((m) => localDate(m.loggedAt, facts.timezone) >= from)
@@ -443,6 +462,7 @@ export async function loadGuidanceDashboard(
     },
     expectedMealsPerDay,
     summaries,
+    pausedAt,
   }).catch(() => {
     // A failed vitamin and mineral read never takes the dashboard down.
     console.error("[guidance] micronutrient panel failed to load");
@@ -486,6 +506,7 @@ export async function loadGuidanceDashboard(
     goals: prefill?.goals ?? [],
     weights,
     logMealHref: whatsapp ? `https://wa.me/${whatsapp}` : null,
+    sharingPausedAt: pausedAt,
     skips,
     nextSteps,
     micronutrients,
@@ -612,12 +633,15 @@ export async function loadGuidanceView(
       adjust: authorizeTargetAdjustment(params.actor, facts).allowed
         ? await loadTargetAdjustView(db, params.contactId, contactType)
         : null,
-      today: await loadTodayProgress(db, {
-        contactId: params.contactId,
-        contactType,
-        timezone: facts.timezone,
-        now: params.now,
-      }),
+      // Nothing current to show someone else while sharing is paused.
+      today: (await sharingPauseFor(db, facts, !onBehalf))
+        ? null
+        : await loadTodayProgress(db, {
+            contactId: params.contactId,
+            contactType,
+            timezone: facts.timezone,
+            now: params.now,
+          }),
     };
   }
 

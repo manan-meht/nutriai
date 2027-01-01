@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { sharingPausedNotice } from "@nutriai/dashboard-core";
 import type { AdultsContact } from "@/app/(adults)/adults/dashboard/actions";
 import { getOrCreateFamilyInvite, regenerateFamilyInvite, revokeFamilyInvite, markFamilyInviteLinkOpened } from "@/app/(adults)/adults/dashboard/actions";
 import { InviteCard } from "@/components/shared/invites/InviteCard";
@@ -174,6 +175,12 @@ export function FamilyHealthCard({ contact, onOpen, onRemove, tistraWhatsAppNumb
           <LatestMealPreview photoUrl={contact.lastMealPhotoUrl} lastMealAt={contact.lastMealAt} mealCount={contact.mealCount} />
         </div>
       </div>
+
+      {contact.sharingPausedAt && (
+        <p className="mb-4 rounded-xl bg-gray-50 px-3 py-2.5 text-xs text-gray-600 dark:bg-white/5 dark:text-gray-300">
+          {sharingPausedNotice(contact.fullName.split(" ")[0], contact.sharingPausedAt, contact.timezone)}
+        </p>
+      )}
 
       {!isActive && !inviteAccepted && (
         <div className="mb-4" onClick={(e) => e.stopPropagation()}>

@@ -8,6 +8,8 @@ import { summarizeDays } from "@/lib/guidance/aggregation";
 import type { GuidanceActions } from "@/lib/guidance/bound-actions";
 import type { GuidanceDashboard } from "@/lib/guidance/view";
 
+import { SharingPausedNotice } from "@/components/shared/dashboard/SharingPausedNotice";
+
 import { GuidanceModeOnSwitch } from "./GuidanceModeSwitch";
 import { GuidanceProgressTab } from "./GuidanceProgressTab";
 import { GuidanceTodayTab } from "./GuidanceTodayTab";
@@ -264,6 +266,11 @@ export function GuidanceScreen({
           {guidance.isPreviewOnly ? ", and its targets haven't been checked by a health professional yet" : ""}. Estimates come from
           meal photos.
         </p>
+        {guidance.sharingPausedAt && (
+          <div className="mb-6">
+            <SharingPausedNotice firstName={firstName} pausedAt={guidance.sharingPausedAt} timezone={guidance.timezone} guidance />
+          </div>
+        )}
         {notice && <div className="mb-6">{notice}</div>}
         <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${tab}`}>
           {tab === "today" ? (

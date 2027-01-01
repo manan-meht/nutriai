@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { resolveSignedMealPhotoUrl } from "@nutriai/nutrition-core";
+import { fetchSharingPauses, resolveSignedMealPhotoUrl } from "@nutriai/nutrition-core";
 import type { FoodAnalysisResult } from "@/lib/ai/food-analyzer";
 import { sendPushNotificationToProfile } from "./push";
 
@@ -122,7 +122,8 @@ export interface NotifyCaregiverParams {
  * Only fires for a family-plan workspace, and never for a contact whose
  * relationship_type is "self" — a "self" contact on a multi-member family
  * plan (added via PersonForm's "Myself" chip) is the caregiver themselves,
- * who would just be getting notified about their own upload.
+ * who would just be getting notified about their own upload. Nor while the
+ * person has sharing paused: the push carries the meal and its photo.
  *
  * Best-effort and fully swallowed: a push failure must never affect the
  * WhatsApp save-confirmation flow or the cron sweep that call this.
@@ -152,6 +153,11 @@ export async function notifyCaregiverOfFamilyMeal(
     // would have addressed the push to nobody.
     const caregiverId = resolved.caregiver_id;
     if (!caregiverId) return;
+
+    // Throws if the pause can't be read, which the catch below turns into
+    // no notification.
+    const pauses = await fetchSharingPauses(db, [resolved]);
+    if (pauses[resolved.id]) return;
 
     const { data: workspace } = await db
       .from("workspaces")

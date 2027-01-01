@@ -1,5 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 
+import { pauseSharingHint } from '@nutriai/dashboard-core';
+
 import { GM } from '@/constants/guidance-theme';
 import type { GuidanceView } from '@/lib/guidance-types';
 
@@ -70,9 +72,7 @@ export function OwnSharingCard({
         <SecondaryButton label={isPaused ? 'Resume sharing' : 'Pause sharing'} disabled={pausing} onPress={onTogglePause} />
       </View>
       <GText variant="caption" tone="muted" style={styles.note}>
-        {isPaused
-          ? "New meals you log won't be shared until you resume."
-          : 'Pausing keeps your WhatsApp logging working. It just stops sharing new meals.'}
+        {pauseSharingHint(isPaused)}
       </GText>
     </Card>
   );

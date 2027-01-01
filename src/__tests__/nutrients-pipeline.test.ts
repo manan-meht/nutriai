@@ -200,6 +200,25 @@ describe("loadMicronutrientPeriod", () => {
     expect(view.days.find((d) => d.date === "2026-11-08")!.loggingStatus).toBe("in_progress");
   });
 
+  it("leaves out meals hidden by a pause on sharing", async () => {
+    const { db } = makeNutrientsDb({
+      meal_logs: [
+        { id: "before", adults_contact_id: A, foods: dal, logged_at: "2026-11-03T07:00:00Z" },
+        { id: "since", adults_contact_id: A, foods: milk, logged_at: "2026-11-05T07:00:00Z" },
+      ],
+    });
+    for (const [id, foods] of [["before", dal], ["since", milk]] as const) {
+      await recordMealNutrients(db, { mealLogId: id, subject: { contactType: "adults", contactId: A }, foods, trigger: "ingestion" });
+    }
+    const mealsSeen = async (pausedAt: string | null) => {
+      const view = await loadMicronutrientPeriod(db, { ...base, pausedAt });
+      if (!view.enabled) throw new Error("expected enabled");
+      return view.days.flatMap((d) => d.meals).length;
+    };
+    expect(await mealsSeen("2026-11-04T00:00:00Z")).toBe(1);
+    expect(await mealsSeen(null)).toBe(2);
+  });
+
   it("uses the shared day statuses when given, so skipped meals count the same everywhere", async () => {
     const { db } = makeNutrientsDb();
     const view = await loadMicronutrientPeriod(db, { ...base, loggingStatus: (d) => (d === "2026-11-05" ? "complete" : null) });

@@ -47,9 +47,13 @@ export function nextMealSlot(generatedAt: string, timezone: string): "breakfast"
   return "dinner";
 }
 
-function greeting(guidance: GuidanceDashboard, viewer: GuidanceViewer, firstName: string): { title: string; subtitle: string } {
+function greeting(guidance: GuidanceDashboard, viewer: GuidanceViewer, firstName: string): { title: string; subtitle: string | null } {
   if (viewer.kind !== "self") {
-    return { title: `${viewer.name}'s day`, subtitle: `Let's make ${viewer.name}'s next meal count.` };
+    return {
+      title: `${viewer.name}'s day`,
+      // Nothing about today is shown while sharing is paused (the screen says so above).
+      subtitle: guidance.sharingPausedAt ? null : `Let's make ${viewer.name}'s next meal count.`,
+    };
   }
   const hour = Number(timeIn(guidance.generatedAt, guidance.timezone, { hour: "numeric", hour12: false }));
   const part = !Number.isFinite(hour) || hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
@@ -263,7 +267,7 @@ export function GuidanceTodayTab({
       <div>
         <p className="text-[var(--gm-text-secondary)]">{longDate(guidance.date)}</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight text-[var(--gm-text)] sm:text-5xl">{title}</h1>
-        <p className="mt-1 text-lg text-[var(--gm-accent-text)] sm:text-2xl">{subtitle}</p>
+        {subtitle && <p className="mt-1 text-lg text-[var(--gm-accent-text)] sm:text-2xl">{subtitle}</p>}
       </div>
 
       {/* The day's numbers lead, then the week's habit, then the meal
@@ -272,7 +276,7 @@ export function GuidanceTodayTab({
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <TodaySoFar guidance={guidance} actions={actions} />
         {guidance.nextSteps && <HabitTodayCard habit={guidance.nextSteps.habit} actions={actions} />}
-        <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />
+        {!guidance.sharingPausedAt && <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />}
         <RecentMeal guidance={guidance} />
       </div>
 

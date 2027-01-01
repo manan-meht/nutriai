@@ -173,7 +173,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   // comment — meal-specific engine, shares one daily pick with Today's
   // Focus, falls back to the generic recommendations above when the flag
   // is off or there's no strong enough meal-level evidence.
-  if (isMealSpecificRecommendationsEnabledFor(clientId, user.email)) {
+  // Not while sharing is paused: the day's shared pick may already have been
+  // made for the person themselves, from meals this viewer can't see.
+  if (!details.client.sharingPausedAt && isMealSpecificRecommendationsEnabledFor(clientId, user.email)) {
     const goal = profileRow?.nutrition_goals?.[0] as NutritionGoal | undefined;
     const todayLocalDate = new Date().toLocaleDateString("en-CA", { timeZone: GYM_DEFAULT_TIMEZONE });
     const mealSpecific = await getOrComputeDailyMealRecommendation({

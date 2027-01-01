@@ -86,9 +86,11 @@ export async function declineConsentAction(): Promise<void> {
   await clearEndUserSession();
 }
 
+/** Throws when it can't be saved, so the button never says "paused" while
+ * meals are still shared. */
 export async function pauseSharingAction(paused: boolean): Promise<void> {
   const session = await getEndUserSession();
-  if (!session) return;
+  if (!session) throw new Error("Not signed in");
   await setSharingPaused(session.contactId, session.contactType, paused);
 }
 

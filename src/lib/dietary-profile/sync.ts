@@ -1,3 +1,7 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { fetchSharingPauses } from "@nutriai/nutrition-core";
+
 import type { FoodAnalysisResult } from "@/lib/ai/food-analyzer";
 import { buildMealObservation } from "./classify-meal";
 import { DEFAULT_DIETARY_PROFILE, DietaryProfile, DietCategory, SENSITIVE_CATEGORIES } from "./types";
@@ -42,9 +46,12 @@ async function countPriorSensitiveObservations(
 
 /** Best-effort dietary-profile update after a meal is saved — reads the
  * contact/client's current profile, applies this meal's observation, and
- * writes it back only if something actually changed. Never throws: a
- * failure here should never break the WhatsApp reply flow (mirrors
- * notifyCaregiverOfFamilyMeal / recordMealSubmissionForReview's
+ * writes it back only if something actually changed. Learns nothing while
+ * the person has sharing paused: whoever tracks them sees this profile, and
+ * a newly ticked "pork" would tell them about a meal they aren't shown.
+ *
+ * Never throws: a failure here should never break the WhatsApp reply flow
+ * (mirrors notifyCaregiverOfFamilyMeal / recordMealSubmissionForReview's
  * best-effort convention in conversation-handler.ts). */
 export async function updateDietaryProfileForSavedMeal(
   db: MinimalDb,
@@ -55,11 +62,18 @@ export async function updateDietaryProfileForSavedMeal(
 ): Promise<void> {
   try {
     const table = isAdults ? "adults_contacts" : "gym_clients";
-    const { data: contactRow, error: readError } = await db.from(table).select("dietary_profile").eq("id", entityId).single();
+    const { data: contactRow, error: readError } = await db
+      .from(table)
+      .select(isAdults ? "dietary_profile, relationship_type" : "dietary_profile")
+      .eq("id", entityId)
+      .single();
     if (readError || !contactRow) {
       console.error("[dietary-profile] failed to read profile:", readError?.message);
       return;
     }
+
+    const pauses = await fetchSharingPauses(db as SupabaseClient, [{ id: entityId, relationship_type: contactRow.relationship_type }]);
+    if (pauses[entityId]) return;
 
     const currentProfile: DietaryProfile = { ...DEFAULT_DIETARY_PROFILE, ...(contactRow.dietary_profile ?? {}) };
     const observation = buildMealObservation(analysis, isUserCorrection);

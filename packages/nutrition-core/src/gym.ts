@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchHumanCorrectionsByMealLogId } from "./human-corrections";
+import { fetchSharingPauses, isHiddenByPause, withoutPausedMeals } from "./sharing";
 import { resolveSignedMealPhotoUrls } from "./storage";
 import { computeMacroWindowSummaries, computeRollingWeekMealCount } from "./macro-summary";
 import type { BiomarkerLog, ClientDetails, GymClient, MealLog, WorkoutLog } from "./types";
@@ -26,7 +27,7 @@ interface ClientMealSummary {
   }>;
 }
 
-function mapClientRow(c: any, mealsByClient: Record<string, ClientMealSummary>): GymClient {
+function mapClientRow(c: any, mealsByClient: Record<string, ClientMealSummary>, pauses: Record<string, string>): GymClient {
   return {
     id: c.id,
     workspaceId: c.workspace_id,
@@ -40,6 +41,7 @@ function mapClientRow(c: any, mealsByClient: Record<string, ClientMealSummary>):
     inviteSentAt: c.invite_sent_at,
     createdAt: c.created_at,
     deletedAt: c.deleted_at ?? undefined,
+    sharingPausedAt: pauses[c.id],
     mealCount: mealsByClient[c.id]?.count ?? 0,
     lastMealAt: mealsByClient[c.id]?.lastAt,
     macroSummary: computeMacroWindowSummaries(mealsByClient[c.id]?.mealRows ?? [], DEFAULT_TIMEZONE),
@@ -75,7 +77,11 @@ function mapClientRow(c: any, mealsByClient: Record<string, ClientMealSummary>):
   };
 }
 
-async function fetchMealsByClient(supabase: SupabaseClient, clientIds: string[]): Promise<Record<string, ClientMealSummary>> {
+async function fetchMealsByClient(
+  supabase: SupabaseClient,
+  clientIds: string[],
+  pauses: Record<string, string>
+): Promise<Record<string, ClientMealSummary>> {
   const { data: meals } = await supabase
     .from("meal_logs")
     .select(
@@ -86,6 +92,7 @@ async function fetchMealsByClient(supabase: SupabaseClient, clientIds: string[])
 
   const mealsByClient: Record<string, ClientMealSummary> = {};
   for (const m of meals ?? []) {
+    if (isHiddenByPause(m.logged_at, pauses[m.client_id])) continue;
     if (!mealsByClient[m.client_id]) {
       mealsByClient[m.client_id] = { count: 0, lastAt: m.logged_at, mealRows: [] };
     }
@@ -96,8 +103,10 @@ async function fetchMealsByClient(supabase: SupabaseClient, clientIds: string[])
 }
 
 /** Active (non-removed) clients for a workspace. `supabase` should be an
- * RLS-scoped client (cookie- or bearer-token-authenticated). */
-export async function getClients(workspaceId: string, supabase: SupabaseClient): Promise<GymClient[]> {
+ * RLS-scoped client (cookie- or bearer-token-authenticated). `admin` is a
+ * service-role client, used only to read whether a client has paused
+ * sharing (see sharing.ts). */
+export async function getClients(workspaceId: string, supabase: SupabaseClient, admin: SupabaseClient): Promise<GymClient[]> {
   const { data: clients } = await supabase
     .from("gym_clients")
     .select("*, goals:gym_client_goals(*)")
@@ -107,12 +116,13 @@ export async function getClients(workspaceId: string, supabase: SupabaseClient):
 
   if (!clients?.length) return [];
 
-  const mealsByClient = await fetchMealsByClient(supabase, clients.map((c: any) => c.id));
-  return clients.map((c: any) => mapClientRow(c, mealsByClient));
+  const pauses = await fetchSharingPauses(admin, clients);
+  const mealsByClient = await fetchMealsByClient(supabase, clients.map((c: any) => c.id), pauses);
+  return clients.map((c: any) => mapClientRow(c, mealsByClient, pauses));
 }
 
 /** Previously-removed clients — data preserved and viewable. */
-export async function getRemovedClients(workspaceId: string, supabase: SupabaseClient): Promise<GymClient[]> {
+export async function getRemovedClients(workspaceId: string, supabase: SupabaseClient, admin: SupabaseClient): Promise<GymClient[]> {
   const { data: clients } = await supabase
     .from("gym_clients")
     .select("*, goals:gym_client_goals(*)")
@@ -122,13 +132,15 @@ export async function getRemovedClients(workspaceId: string, supabase: SupabaseC
 
   if (!clients?.length) return [];
 
-  const mealsByClient = await fetchMealsByClient(supabase, clients.map((c: any) => c.id));
-  return clients.map((c: any) => mapClientRow(c, mealsByClient));
+  const pauses = await fetchSharingPauses(admin, clients);
+  const mealsByClient = await fetchMealsByClient(supabase, clients.map((c: any) => c.id), pauses);
+  return clients.map((c: any) => mapClientRow(c, mealsByClient, pauses));
 }
 
 /** A single client's profile plus recent meals/workouts/biomarkers, scoped
  * to the authenticated trainer via the `trainer_id` match below. `admin` is
- * a service-role client, used only for the human-corrections lookup.
+ * a service-role client, used only for the human-corrections lookup and
+ * whether sharing is paused.
  * `sinceDays` bounds the meals/workouts history window (biomarkers are
  * unbounded — a trend line needs the full history). */
 export async function getClientDetails(
@@ -171,12 +183,13 @@ export async function getClientDetails(
 
   if (!clientRes.data) return null;
   const c = clientRes.data;
+  const pauses = await fetchSharingPauses(admin, [{ id: clientId }]);
+  const rawMeals = withoutPausedMeals(mealsRes.data ?? [], pauses[clientId]);
   const mealsByClient: Record<string, ClientMealSummary> = {
-    [clientId]: { count: mealsRes.data?.length ?? 0, lastAt: mealsRes.data?.[0]?.logged_at, mealRows: mealsRes.data ?? [] },
+    [clientId]: { count: rawMeals.length, lastAt: rawMeals[0]?.logged_at, mealRows: rawMeals },
   };
-  const client = mapClientRow(c, mealsByClient);
+  const client = mapClientRow(c, mealsByClient, pauses);
 
-  const rawMeals = mealsRes.data ?? [];
   const [corrections, signedImageUrls] = await Promise.all([
     fetchHumanCorrectionsByMealLogId(admin, rawMeals.map((m: any) => m.id)),
     // meal-photos is a private bucket (see 0040_private_meal_photos.sql) —

@@ -24,6 +24,7 @@ import {
   getDateRangeDayCount,
   recommendProteinGrams,
   type DashboardDateRange,
+  pauseSharingHint,
 } from '@nutriai/dashboard-core';
 
 interface DashboardMeal {
@@ -303,9 +304,7 @@ export default function EndUserDashboardScreen() {
               <ThemedText type="default">{isPaused ? 'Resume sharing' : 'Pause sharing'}</ThemedText>
             </Pressable>
             <ThemedText type="small" themeColor="textSecondary" style={styles.footnote}>
-              {isPaused
-                ? "New meals you log won't be shared until you resume."
-                : 'Pausing keeps your WhatsApp logging working — it just stops sharing new meals.'}
+              {pauseSharingHint(isPaused)}
             </ThemedText>
           </View>
         </ScrollView>

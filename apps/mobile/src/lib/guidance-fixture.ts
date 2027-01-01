@@ -335,6 +335,7 @@ function dashboard(scenario: GuidancePreviewScenario): GuidanceDashboard {
         ]
       : [],
     logMealHref: scenario === 'self' ? 'https://wa.me/910000000000' : null,
+    sharingPausedAt: null,
     skips: [{ date: '2026-11-13', slot: 'dinner', confirmedVia: 'caregiver' }],
     nextSteps: {
       nextMeal: {

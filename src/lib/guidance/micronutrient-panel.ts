@@ -58,6 +58,8 @@ export async function loadMicronutrientPanel(
     person: MicronutrientPerson;
     expectedMealsPerDay: number;
     summaries: DaySummary[];
+    /** Leaves out what "Pause sharing" hides from this viewer. */
+    pausedAt?: string | null;
   }
 ): Promise<MicronutrientPanel | null> {
   if (!micronutrientsEnabled()) return null;
@@ -75,6 +77,7 @@ export async function loadMicronutrientPanel(
       person: params.person,
       expectedMealsPerDay: params.expectedMealsPerDay,
       loggingStatus: (date) => statusByDate.get(date) ?? null,
+      pausedAt: params.pausedAt,
     });
   };
   const subject = { contactType: params.contactType, contactId: params.contactId };

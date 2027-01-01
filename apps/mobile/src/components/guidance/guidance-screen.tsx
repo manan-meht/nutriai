@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Linking, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { sharingPausedNotice } from '@nutriai/dashboard-core';
+
 import { GM, GM_TAP } from '@/constants/guidance-theme';
 import { summarizeDays } from '@/lib/guidance-aggregation';
 import type { GuidanceViewer } from '@/lib/guidance-format';
@@ -9,7 +11,7 @@ import type { GuidanceDashboard } from '@/lib/guidance-types';
 
 import { GuidanceProgressTab } from './guidance-progress-tab';
 import { GuidanceTodayTab } from './guidance-today-tab';
-import { GText, Note, PrimaryButton, Segmented } from './ui';
+import { Card, GText, Note, PrimaryButton, Segmented } from './ui';
 import type { GuidanceActions } from './use-guidance';
 
 // Guidance mode's whole screen: the beta note, Today and Progress tabs, and
@@ -127,6 +129,11 @@ export function GuidanceScreen({
               photos.
             </GText>
           </Note>
+          {guidance.sharingPausedAt ? (
+            <Card style={{ marginTop: 14 }}>
+              <GText variant="small">{sharingPausedNotice(firstName, guidance.sharingPausedAt, guidance.timezone)}</GText>
+            </Card>
+          ) : null}
           {notice ? <View style={{ marginTop: 14 }}>{notice}</View> : null}
 
           <Segmented
