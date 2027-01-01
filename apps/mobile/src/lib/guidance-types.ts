@@ -495,7 +495,18 @@ export type GuidanceOp =
   | 'clarify'
   | 'supplement-add'
   | 'supplement-taken'
-  | 'supplement-stop';
+  | 'supplement-stop'
+  // Food Quality (components/food-quality) answers on the same routes.
+  | 'fq-view'
+  | 'fq-range'
+  | 'fq-goal'
+  | 'fq-answer'
+  | 'fq-correct'
+  | 'fq-reviewed'
+  | 'fq-forget'
+  | 'fq-overview'
+  | 'fq-default'
+  | 'fq-bulk';
 
 /** Every POST answers { ok: true, ... } or { ok: false, kind, message? }. */
 export type GuidanceActionResult = { ok: true; [key: string]: unknown } | { ok: false; kind: string; message?: string };

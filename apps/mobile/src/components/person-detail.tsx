@@ -9,6 +9,7 @@ import { ActivityHeatmap } from './activity-heatmap';
 import { DateRangeSelector } from './date-range-selector';
 import { FoodBalanceScoreCard } from './food-balance-score-card';
 import { FoodPreferencesEditor } from './food-preferences-editor';
+import { FoodQualityCard } from './food-quality/food-quality-card';
 import { MacronutrientSummary } from './macronutrient-summary';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
@@ -23,6 +24,7 @@ import { NUTRITION_GOAL_LABELS } from '@/lib/goals';
 import { calculateEnergyTargetRange, proteinTargetG, mapDerivedToLegacyActivityLevel, type FoodBalanceUserProfile } from '@nutriai/health-scoring';
 import { buildMealShareData } from '@/lib/meal-share/types';
 import { inviteStatusFor, type InviteStatus } from '@/lib/invite-status';
+import { useFoodQuality } from '@/lib/food-quality';
 import { viewerFor } from '@/lib/guidance-format';
 import type { GuidanceResponse, GuidanceSubject } from '@/lib/guidance-types';
 import { GuidanceModeSwitch, isSwitchView } from './guidance/guidance-mode-switch';
@@ -116,6 +118,9 @@ export function PersonDetail({
   // (and after the switch turns it off), and the actions bound to this person.
   const guidanceSubject = guidance?.subject;
   const { data: guidanceData, refresh: refreshGuidance } = useGuidanceData(guidanceSubject, guidance ? guidance.initial : null);
+  const foodQuality = useFoodQuality(
+    'clientId' in foodBalanceQuery ? { kind: 'gym', id: foodBalanceQuery.clientId } : { kind: 'adults', id: foodBalanceQuery.contactId }
+  );
   const subjectKind = guidanceSubject?.kind;
   const subjectId = guidanceSubject?.id;
   const guidanceActions = useMemo(
@@ -346,7 +351,10 @@ export function PersonDetail({
               <AccessCodeCard personName={person.fullName} {...accessCode} guidance />
             ) : undefined
           }
-          onRefresh={refreshGuidance}
+          foodQuality={<FoodQualityCard view={foodQuality.view} send={foodQuality.send} onChanged={foodQuality.refresh} tone="guidance" />}
+          onRefresh={async () => {
+            await Promise.all([refreshGuidance(), foodQuality.refresh()]);
+          }}
         />
       </GuidanceRefreshProvider>
     );
@@ -358,6 +366,8 @@ export function PersonDetail({
         data={meals.slice(0, visibleMealCount)}
         keyExtractor={(m) => m.id}
         contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         ListHeaderComponent={
           <View style={styles.sections}>
             {/* Guidance mode's switch leads the page, as the off state of
@@ -437,6 +447,8 @@ export function PersonDetail({
             </View>
 
             <FoodBalanceScoreCard {...foodBalanceQuery} result={foodBalanceResult} loading={foodBalanceLoading} />
+
+            <FoodQualityCard view={foodQuality.view} send={foodQuality.send} onChanged={foodQuality.refresh} tone="tracking" />
 
             <YourWinsSection {...foodBalanceQuery} result={foodBalanceResult} loading={foodBalanceLoading} />
 
