@@ -131,6 +131,9 @@ export interface ProfileDashboardProps {
   guidanceCanTurnOff?: boolean;
   /** Below Guidance's tabs, such as the access code card. */
   guidanceFooter?: ReactNode;
+  /** The Food Quality card (components/food-quality), where it's offered:
+   * on Guidance's Progress tab, or under the Food Balance Score here. */
+  foodQuality?: ReactNode;
 }
 
 const REACTION_EMOJIS = ["👍", "🎉", "❤️"] as const;
@@ -154,6 +157,7 @@ export function ProfileDashboard({
   guidanceSwitch,
   guidanceCanTurnOff,
   guidanceFooter,
+  foodQuality,
 }: ProfileDashboardProps) {
   const { profile, meals, workouts, biomarkers } = data;
   const [showEdit, setShowEdit] = useState(false);
@@ -310,6 +314,7 @@ export function ProfileDashboard({
           onSignOut={onSignOut}
           canTurnOff={guidanceCanTurnOff}
           footer={guidanceFooter}
+          foodQuality={foodQuality}
           notice={
             showInvite && invite ? (
               <InviteCard
@@ -438,6 +443,10 @@ export function ProfileDashboard({
           {FOOD_BALANCE_SCORE_ENABLED && permissions.canViewDetailedNutrition && !guidance && (
             <FoodBalanceScoreCard {...(role === "coach" ? { clientId: profile.id } : { contactId: profile.id })} data={foodBalanceData} dm={dm} />
           )}
+
+          {/* Section 2a — Food Quality. Written for both modes, so it takes
+              its colours from tokens set here rather than from `dm`. */}
+          {foodQuality && permissions.canViewDetailedNutrition && <div className={`tracking-tokens ${dm ? "tracking-tokens-auto" : ""}`}>{foodQuality}</div>}
 
           {/* Section 2b — "Your wins" shareable accomplishment cards. */}
           {FOOD_BALANCE_SCORE_ENABLED && permissions.canViewDetailedNutrition && (

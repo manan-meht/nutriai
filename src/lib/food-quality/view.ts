@@ -227,6 +227,10 @@ export async function loadFoodQualityView(db: SupabaseClient, params: Who & { no
         toReview: reviewing,
         corrections: shownOverrides.slice(0, 20).map((o) => correctionEntry(o, names, reader)),
         savedFoods: ruleRows.filter((r) => r.status === "active").map((r) => savedFood(r, names, reader)),
+        frequentFoods:
+          role === "coach"
+            ? [...contributors.thirtyDays].sort((a, b) => b.times - a.times || b.discretionaryKcal - a.discretionaryKcal).slice(0, 5).map(({ name, times }) => ({ name, times }))
+            : [],
         opportunities: role === "coach" ? coachingOpportunities({ weeks, insights, mealsToReview: toReview.length, name: personName }) : [],
       },
     },

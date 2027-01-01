@@ -29,6 +29,7 @@ export function ClientDashboard({
   guidanceHref,
   guidanceFooter,
   guidanceSetup,
+  foodQuality,
 }: ClientDetails & {
   /** Nutrition Guidance, when it's in effect — see ProfileDashboard. */
   guidance?: GuidanceDashboard | null;
@@ -37,6 +38,7 @@ export function ClientDashboard({
   guidanceCanTurnOff?: boolean;
   guidanceHref?: string;
   guidanceFooter?: ReactNode;
+  foodQuality?: ReactNode;
   guidanceSetup?: { href: string; personName: string };
 }) {
   const router = useRouter();
@@ -51,6 +53,7 @@ export function ClientDashboard({
       guidanceCanTurnOff={guidanceCanTurnOff}
       guidanceHref={guidanceHref}
       guidanceFooter={guidanceFooter}
+      foodQuality={foodQuality}
       guidanceSetup={guidanceSetup}
       backHref="/gym/dashboard"
       theme={COACH_THEME}

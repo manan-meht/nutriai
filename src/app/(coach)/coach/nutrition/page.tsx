@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
@@ -5,6 +6,8 @@ import { getOrCreateWorkspace, getClients, getRemovedClients } from "@/app/(gym)
 import { getCoachProfile } from "@/lib/club/coach-queries";
 import { CoachShell } from "@/components/coach/CoachShell";
 import { GymDashboardClient } from "@/components/gym/GymDashboardClient";
+import { CoachOverview } from "@/components/food-quality/CoachOverview";
+import { loadFoodQualityOverview } from "@/lib/food-quality/overview";
 import { getEntitlementSnapshot, requiresCardBeforeFirstTrial } from "@/lib/entitlements/entitlements";
 import { isBillingWhitelisted, isBillingWhitelistLabelHidden } from "@/lib/billing/feature-flags";
 import { resolveRequestBillingMarket } from "@/lib/billing/request-market";
@@ -31,6 +34,22 @@ import { syncCheckoutCompletion } from "@/app/actions/subscription-management";
 // user id means this page works today without a data migration.
 
 export const dynamic = "force-dynamic";
+
+/** Every client's Food Quality. Streamed in after the client list, which
+ * shouldn't wait for a month of everyone's meals. Nothing where it isn't
+ * offered, or for a coach with no clients. */
+async function FoodQualityClients({ coachProfileId }: { coachProfileId: string }) {
+  const result = await loadFoodQualityOverview(createServiceClient(), { coachProfileId }).catch((err) => {
+    console.error("[food-quality] overview failed:", err instanceof Error ? err.message : "unknown");
+    return null;
+  });
+  if (!result?.ok || result.overview.clients.length === 0) return null;
+  return (
+    <div className="tracking-tokens mx-auto max-w-6xl px-6 pb-10">
+      <CoachOverview overview={result.overview} />
+    </div>
+  );
+}
 
 export default async function CoachNutritionPage({
   searchParams,
@@ -112,6 +131,9 @@ export default async function CoachNutritionPage({
         // itself never depends on the hide-label list.
         showTestAccountLabel={isBillingWhitelisted(user.email) && !isBillingWhitelistLabelHidden(user.email)}
       />
+      <Suspense fallback={null}>
+        <FoodQualityClients coachProfileId={user.id} />
+      </Suspense>
     </CoachShell>
   );
 }

@@ -10,3 +10,4 @@ export { foodKey } from "./names";
 export * from "./view-types";
 export * from "./overview";
 export * from "./replies";
+export * from "./display";

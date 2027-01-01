@@ -177,7 +177,9 @@ export function foodQualityInsights(params: {
     const afternoon = afternoonSnacks(meals, now);
     if (afternoon && out.length < 2) {
       const avoid = avoided(context.avoids);
-      const snack = avoid.has("yoghurt") || avoid.has("dairy") ? "fruit or roasted chana" : "Greek yoghurt with fruit or roasted chana";
+      // Not yoghurt twice in a row.
+      const noYoghurt = avoid.has("yoghurt") || avoid.has("dairy") || out.some((i) => i.text.includes("yoghurt"));
+      const snack = noYoghurt ? "fruit or roasted chana" : "Greek yoghurt with fruit or roasted chana";
       out.push({
         id: "afternoon",
         kind: "opportunity",

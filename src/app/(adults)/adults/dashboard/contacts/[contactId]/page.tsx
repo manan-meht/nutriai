@@ -6,6 +6,8 @@ import { ContactDashboard } from "@/components/adults/dashboard/ContactDashboard
 import { FoodPreferencesEditor } from "@/components/adults/FoodPreferencesEditor";
 import { AccessCodeCard } from "@/components/shared/dashboard/AccessCodeCard";
 import { GuidanceEntryCard } from "@/components/guidance/GuidanceEntryCard";
+import { FoodQualitySection } from "@/components/food-quality/FoodQualitySection";
+import { foodQualityForPage } from "@/lib/food-quality/view";
 import { guidanceActionsFor } from "@/lib/guidance/bound-actions";
 import { loadGuidanceDashboard, loadGuidanceEntry } from "@/lib/guidance/view";
 
@@ -19,10 +21,11 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
   if (!details) notFound();
   // getContactDetails returning a contact is the ownership check, so the
   // entry (which carries only the mode) is safe to load for it.
-  const [dietaryProfile, guidanceEntry, guidance] = await Promise.all([
+  const [dietaryProfile, guidanceEntry, guidance, foodQuality] = await Promise.all([
     getFoodPreferences(contactId),
     loadGuidanceEntry(createServiceClient(), contactId),
     loadGuidanceDashboard(createServiceClient(), { contactId }),
+    foodQualityForPage(createServiceClient(), { contactId, contactType: "adults", actor: { kind: "caregiver", profileId: user.id } }),
   ]);
   const isSelf = details.contact.relationshipType === "self";
   // Never shown for a "self" contact — there's no separate person to share
@@ -55,6 +58,7 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
         }
         guidanceHref={`/adults/dashboard/contacts/${contactId}/guidance`}
         guidanceFooter={accessCodeCard}
+        foodQuality={foodQuality && <FoodQualitySection view={foodQuality} target={{ surface: "account", contactId }} />}
       />
       {/* Full-width dark background — a max-w-3xl div alone only colors its
           own constrained column, leaving the page's default white body

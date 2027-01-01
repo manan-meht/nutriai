@@ -242,6 +242,10 @@ export interface FoodQualityContributor {
   mealIds: string[];
 }
 
+/** What to call it in a list of foods. Sugar goes under what it was in, since
+ * nobody logs "sugar"; the chips in a burger meal are their own food. */
+const contributorName = (c: FoodQualityComponent) => (c.partOf && /\bsugar\b/i.test(c.name) ? c.partOf : c.name);
+
 /** Foods ranked by the discretionary calories they contributed. */
 export function biggestContributors(meals: FoodQualityMeal[], from: string, to: string): FoodQualityContributor[] {
   const byFood = new Map<string, FoodQualityContributor>();
@@ -252,8 +256,9 @@ export function biggestContributors(meals: FoodQualityMeal[], from: string, to: 
     for (const c of m.quality.components) {
       const kcal = c.discretionaryCalories * scale;
       if (kcal <= 0) continue;
-      const key = foodKey(c.name);
-      const entry = byFood.get(key) ?? { key, name: c.name, discretionaryKcal: 0, type: c.discretionaryType, times: 0, mealIds: [] };
+      const name = contributorName(c);
+      const key = foodKey(name);
+      const entry = byFood.get(key) ?? { key, name, discretionaryKcal: 0, type: c.discretionaryType, times: 0, mealIds: [] };
       entry.discretionaryKcal += kcal;
       if (!entry.mealIds.includes(m.mealId)) {
         entry.mealIds.push(m.mealId);

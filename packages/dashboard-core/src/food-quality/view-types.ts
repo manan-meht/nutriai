@@ -109,7 +109,9 @@ export interface FoodQualityView {
     toReview: string[];
     corrections: FoodQualityCorrection[];
     savedFoods: FoodQualitySavedFood[];
-    /** For coaches. */
+    /** The ones that came up most in thirty days, whatever their calories.
+     * For coaches, like `opportunities`. */
+    frequentFoods: Array<{ name: string; times: number }>;
     opportunities: string[];
   } | null;
   goalHistory: FoodQualityGoalEntry[];
