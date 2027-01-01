@@ -9,11 +9,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 // before the pause stay visible, and resuming shares everything again,
 // including what was logged in between (decided 2026-12-31).
 //
-// This is the one place that rule lives. Everything that shows a person's
+// This is where the app keeps that rule. Everything that shows a person's
 // meals to someone else reads the pause with fetchSharingPauses and drops
 // the hidden meals with withoutPausedMeals BEFORE counting, averaging or
 // signing photos, so a total can't give away a meal the list leaves out.
 // The person's own views (their dashboard, WhatsApp) never call it.
+//
+// The database has the same rule for anyone querying it with their own
+// sign-in: private.hidden_by_pause, in migration 0073. Change one, change
+// both. scripts/sharing/verify-paused-meals.sh checks that they agree.
 
 /** Someone who may have paused sharing. `relationship_type` is the
  * adults_contacts column; coach clients don't have one. */
