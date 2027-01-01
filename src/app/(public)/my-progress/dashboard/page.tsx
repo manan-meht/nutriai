@@ -41,7 +41,7 @@ export default async function MyProgressDashboardPage() {
     getEndUserDashboard(session.contactId, session.contactType),
     // /my-progress offers Guidance to family contacts only.
     session.contactType === "adults" ? loadGuidanceEntry(createServiceClient(), session.contactId) : null,
-    session.contactType === "adults" ? loadGuidanceDashboard(createServiceClient(), { contactId: session.contactId }) : null,
+    session.contactType === "adults" ? loadGuidanceDashboard(createServiceClient(), { contactId: session.contactId, ownView: true }) : null,
   ]);
 
   return (

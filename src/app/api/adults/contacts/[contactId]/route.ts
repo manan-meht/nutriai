@@ -284,7 +284,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   // two surfaces never contradict each other. Falls back to the existing
   // generic recommendations entirely when the flag is off or the engine
   // finds no meal with strong enough evidence.
-  if (isMealSpecificRecommendationsEnabledFor(contactId, user.email)) {
+  // Not while sharing is paused: the day's shared pick may already have been
+  // made for the person themselves, from meals this viewer can't see.
+  if (!details.contact.sharingPausedAt && isMealSpecificRecommendationsEnabledFor(contactId, user.email)) {
     const goal = profileRow?.nutrition_goals?.[0] as NutritionGoal | undefined;
     const todayLocalDate = new Date().toLocaleDateString("en-CA", { timeZone: details.contact.timezone });
     const mealSpecific = await getOrComputeDailyMealRecommendation({

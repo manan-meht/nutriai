@@ -201,6 +201,8 @@ export interface AdultsContact extends FoodBalanceProfileFields {
   /** Set once a contact has been removed (soft-deleted) — only present on
    * rows returned by getRemovedAdultsContacts, never on getAdultsContacts. */
   deletedAt?: string;
+  /** Set while they have sharing paused: nothing logged since is included. */
+  sharingPausedAt?: string;
   /** WhatsApp invite status — mirrors the web dashboard's inviteSentAt/
    * inviteAcceptedAt-derived "Not connected yet"/"Accepted" badge (see
    * AdultsDashboardClient.tsx). Always set on creation (see addContact),
@@ -294,6 +296,8 @@ export interface GymClient extends FoodBalanceProfileFields {
   /** Set once a client has been removed (soft-deleted) — only present on
    * rows returned by getRemovedGymClients, never on getGymClients. */
   deletedAt?: string;
+  /** Set while they have sharing paused: nothing logged since is included. */
+  sharingPausedAt?: string;
 }
 
 export interface WorkoutLog {

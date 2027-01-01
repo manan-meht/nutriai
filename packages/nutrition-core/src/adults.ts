@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchHumanCorrectionsByMealLogId } from "./human-corrections";
+import { fetchSharingPauses, isHiddenByPause, withoutPausedMeals } from "./sharing";
 import { resolveSignedMealPhotoUrls, resolveSignedContactAvatarUrl } from "./storage";
 import { computeMacroWindowSummaries, computeDailyCalories, computeRollingWeekMealCount } from "./macro-summary";
 import type { AdultsContact, AdultsContactDetails, AdultsMealLog } from "./types";
@@ -31,7 +32,8 @@ function mapContactRow(
   mealsByContact: Record<string, ContactMealSummary>,
   lastMessageByContact: Record<string, string> = {},
   photoUrlByContact: Record<string, string> = {},
-  lastMealPhotoByContact: Record<string, string> = {}
+  lastMealPhotoByContact: Record<string, string> = {},
+  pauses: Record<string, string> = {}
 ): AdultsContact {
   return {
     id: c.id,
@@ -50,6 +52,7 @@ function mapContactRow(
     lastMessageAt: lastMessageByContact[c.id],
     createdAt: c.created_at,
     deletedAt: c.deleted_at ?? undefined,
+    sharingPausedAt: pauses[c.id],
     trackedBiomarkers: c.tracked_biomarkers ?? [],
     mealCount: mealsByContact[c.id]?.count ?? 0,
     lastMealAt: mealsByContact[c.id]?.lastAt,
@@ -89,7 +92,11 @@ function mapContactRow(
   };
 }
 
-async function fetchMealsByContact(supabase: SupabaseClient, contactIds: string[]): Promise<Record<string, ContactMealSummary>> {
+async function fetchMealsByContact(
+  supabase: SupabaseClient,
+  contactIds: string[],
+  pauses: Record<string, string>
+): Promise<Record<string, ContactMealSummary>> {
   const { data: meals } = await supabase
     .from("meal_logs")
     .select(
@@ -101,6 +108,7 @@ async function fetchMealsByContact(supabase: SupabaseClient, contactIds: string[
   const mealsByContact: Record<string, ContactMealSummary> = {};
   for (const m of meals ?? []) {
     if (!m.adults_contact_id) continue;
+    if (isHiddenByPause(m.logged_at, pauses[m.adults_contact_id])) continue;
     if (!mealsByContact[m.adults_contact_id]) {
       mealsByContact[m.adults_contact_id] = { count: 0, lastAt: m.logged_at, lastImageUrl: m.image_url ?? undefined, mealRows: [] };
     }
@@ -156,8 +164,9 @@ async function fetchAvatarsByContact(admin: SupabaseClient, contacts: any[]): Pr
 /** Active (non-removed) contacts for a workspace. `supabase` should be an
  * RLS-scoped client (cookie- or bearer-token-authenticated) — this only
  * returns what that client's policies allow. `admin` is a service-role
- * client, used only for the whatsapp_conversations lookup (see
- * fetchLastMessageByContact's own doc comment). */
+ * client, used only for tables that client can't read: the
+ * whatsapp_conversations lookup (see fetchLastMessageByContact's own doc
+ * comment) and whether sharing is paused (see sharing.ts). */
 export async function getContacts(workspaceId: string, supabase: SupabaseClient, admin: SupabaseClient): Promise<AdultsContact[]> {
   const { data: contacts } = await supabase
     .from("adults_contacts")
@@ -169,13 +178,14 @@ export async function getContacts(workspaceId: string, supabase: SupabaseClient,
   if (!contacts?.length) return [];
 
   const contactIds = contacts.map((c: any) => c.id);
-  const mealsByContact = await fetchMealsByContact(supabase, contactIds);
+  const pauses = await fetchSharingPauses(admin, contacts);
+  const mealsByContact = await fetchMealsByContact(supabase, contactIds, pauses);
   const [lastMessageByContact, photoUrlByContact, lastMealPhotoByContact] = await Promise.all([
     fetchLastMessageByContact(admin, contactIds),
     fetchAvatarsByContact(admin, contacts),
     fetchLastMealPhotosByContact(admin, mealsByContact),
   ]);
-  return contacts.map((c: any) => mapContactRow(c, mealsByContact, lastMessageByContact, photoUrlByContact, lastMealPhotoByContact));
+  return contacts.map((c: any) => mapContactRow(c, mealsByContact, lastMessageByContact, photoUrlByContact, lastMealPhotoByContact, pauses));
 }
 
 /** Previously-removed family members — data preserved and viewable, but they
@@ -191,13 +201,14 @@ export async function getRemovedContacts(workspaceId: string, supabase: Supabase
   if (!contacts?.length) return [];
 
   const contactIds = contacts.map((c: any) => c.id);
-  const mealsByContact = await fetchMealsByContact(supabase, contactIds);
+  const pauses = await fetchSharingPauses(admin, contacts);
+  const mealsByContact = await fetchMealsByContact(supabase, contactIds, pauses);
   const [lastMessageByContact, photoUrlByContact, lastMealPhotoByContact] = await Promise.all([
     fetchLastMessageByContact(admin, contactIds),
     fetchAvatarsByContact(admin, contacts),
     fetchLastMealPhotosByContact(admin, mealsByContact),
   ]);
-  return contacts.map((c: any) => mapContactRow(c, mealsByContact, lastMessageByContact, photoUrlByContact, lastMealPhotoByContact));
+  return contacts.map((c: any) => mapContactRow(c, mealsByContact, lastMessageByContact, photoUrlByContact, lastMealPhotoByContact, pauses));
 }
 
 /** A single contact's profile plus recent meal history, scoped to the
@@ -238,17 +249,18 @@ export async function getContactDetails(
 
   if (!contactRes.data) return null;
   const c = contactRes.data;
+  const pauses = await fetchSharingPauses(admin, [c]);
+  const rawMeals = withoutPausedMeals(mealsRes.data ?? [], pauses[contactId]);
   const mealsByContact: Record<string, ContactMealSummary> = {
-    [contactId]: { count: mealsRes.data?.length ?? 0, lastAt: mealsRes.data?.[0]?.logged_at, mealRows: mealsRes.data ?? [] },
+    [contactId]: { count: rawMeals.length, lastAt: rawMeals[0]?.logged_at, mealRows: rawMeals },
   };
   const [lastMessageByContact, photoUrlByContact, lastMealPhotoByContact] = await Promise.all([
     fetchLastMessageByContact(admin, [contactId]),
     fetchAvatarsByContact(admin, [c]),
     fetchLastMealPhotosByContact(admin, mealsByContact),
   ]);
-  const contact = mapContactRow(c, mealsByContact, lastMessageByContact, photoUrlByContact, lastMealPhotoByContact);
+  const contact = mapContactRow(c, mealsByContact, lastMessageByContact, photoUrlByContact, lastMealPhotoByContact, pauses);
 
-  const rawMeals = mealsRes.data ?? [];
   // NOTE: the names below must line up with the promise order in the
   // array. They did not once before: the reactions lookup was inserted in
   // the middle of what had been a two-promise array without renaming, so

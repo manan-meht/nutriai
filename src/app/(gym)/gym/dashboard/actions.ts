@@ -24,7 +24,7 @@ import {
   getOrCreateWorkspace as getOrCreateWorkspaceCore,
 } from "@nutriai/nutrition-core";
 import type { GymClient, GymClientGoal, BiomarkerLog, WorkoutLog } from "@nutriai/nutrition-core";
-import { resolveSignedMealPhotoUrls } from "@nutriai/nutrition-core";
+import { fetchSharingPauses, resolveSignedMealPhotoUrls, withoutPausedMeals } from "@nutriai/nutrition-core";
 import { deriveActivityLevel, type DailyMovementLevel, type WeeklyModerateActivity, type StrengthExerciseFrequency } from "@nutriai/health-scoring";
 import { trackActivityProfileEvent } from "@/lib/food-balance/activity-profile-analytics";
 // GymClient/GymClientGoal/BiomarkerLog/WorkoutLog come from
@@ -49,14 +49,14 @@ export async function getOrCreateWorkspace(userId: string, coachName?: string): 
 
 export async function getClients(workspaceId: string): Promise<GymClient[]> {
   const supabase = await createClient();
-  return getClientsCore(workspaceId, supabase);
+  return getClientsCore(workspaceId, supabase, createServiceClient());
 }
 
 /** Previously-removed clients — data preserved and viewable, but they no
  * longer count as active and can't be logged against going forward. */
 export async function getRemovedClients(workspaceId: string): Promise<GymClient[]> {
   const supabase = await createClient();
-  return getRemovedClientsCore(workspaceId, supabase);
+  return getRemovedClientsCore(workspaceId, supabase, createServiceClient());
 }
 
 /** Soft-delete: preserves the client's historical data (meals, workouts,
@@ -161,6 +161,10 @@ export async function getClientDetails(clientId: string): Promise<ClientDetails 
 
   if (!clientRes.data) return null;
   const c = clientRes.data;
+  // While the client has sharing paused, nothing they logged since is shown
+  // or counted here.
+  const sharingPausedAt = (await fetchSharingPauses(createServiceClient(), [{ id: clientId }]))[clientId];
+  const rawMeals = withoutPausedMeals(mealsRes.data ?? [], sharingPausedAt);
 
   const client: GymClient = {
     id: c.id,
@@ -174,8 +178,9 @@ export async function getClientDetails(clientId: string): Promise<ClientDetails 
     bmi: c.bmi,
     inviteSentAt: c.invite_sent_at,
     createdAt: c.created_at,
-    mealCount: mealsRes.data?.length ?? 0,
-    lastMealAt: mealsRes.data?.[0]?.logged_at,
+    sharingPausedAt,
+    mealCount: rawMeals.length,
+    lastMealAt: rawMeals[0]?.logged_at,
     trackedBiomarkers: c.tracked_biomarkers ?? [],
     dateOfBirth: c.date_of_birth ?? undefined,
     metabolicEquationSex: c.metabolic_equation_sex ?? undefined,
@@ -204,7 +209,6 @@ export async function getClientDetails(clientId: string): Promise<ClientDetails 
     })),
   };
 
-  const rawMeals = mealsRes.data ?? [];
   const [corrections, signedImageUrls] = await Promise.all([
     fetchHumanCorrectionsByMealLogId(rawMeals.map((m: any) => m.id)),
     // meal-photos is a private bucket (see

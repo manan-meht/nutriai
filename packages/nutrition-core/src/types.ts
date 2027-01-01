@@ -132,6 +132,9 @@ export interface AdultsContact extends FoodBalanceProfileFields {
   lastMessageAt?: string;
   createdAt: string;
   deletedAt?: string;
+  /** Set while this person has sharing paused: nothing they logged from
+   * then on is included here, in the meals or in any total (sharing.ts). */
+  sharingPausedAt?: string;
   trackedBiomarkers: string[];
   goals: AdultsGoal[];
   mealCount: number;
@@ -229,6 +232,9 @@ export interface GymClient extends FoodBalanceProfileFields {
   inviteSentAt?: string;
   createdAt: string;
   deletedAt?: string;
+  /** Set while this person has sharing paused: nothing they logged from
+   * then on is included here, in the meals or in any total (sharing.ts). */
+  sharingPausedAt?: string;
   goals: GymClientGoal[];
   mealCount: number;
   lastMealAt?: string;

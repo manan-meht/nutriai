@@ -13,6 +13,7 @@ import {
 import { authorizeGuidanceDailyAction, type ActivatedVia, type GuidanceActor, type GuidanceContactType } from "./authorization";
 import { localDate } from "./daily-totals";
 import { loadReleaseState } from "./release";
+import { sharingPauseFor } from "./sharing";
 import type { MealSuggestion } from "./suggestions";
 
 // Planned meals and confirmed skipped meals (migration 0070).
@@ -259,6 +260,12 @@ export async function confirmPlannedMeal(
   if (!g.ok) return g;
   const plan = await ownPlan(db, g.facts, params.planId);
   if (!plan) return { ok: false, kind: "not_found" };
+  // Logging a meal for someone who has paused sharing would record one the
+  // caregiver or coach then can't see, and "already logged" below would
+  // tell them about one they aren't shown.
+  if (await sharingPauseFor(db, g.facts, params.actor.kind !== "caregiver")) {
+    return { ok: false, kind: "invalid", message: "Sharing is paused, so meals can't be logged from here." };
+  }
   const now = params.now ?? new Date();
   if (String(plan.local_date) !== localDate(now.toISOString(), g.facts.timezone)) {
     return { ok: false, kind: "invalid", message: "Only today's planned meals can be confirmed." };

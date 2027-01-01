@@ -312,12 +312,16 @@ export function nextMealSlot(generatedAt: string, timeZone: string): MealSlot {
 }
 
 export function greeting(
-  guidance: Pick<GuidanceDashboard, 'generatedAt' | 'timezone'>,
+  guidance: Pick<GuidanceDashboard, 'generatedAt' | 'timezone'> & { sharingPausedAt?: string | null },
   viewer: GuidanceViewer,
   firstName: string
-): { title: string; subtitle: string } {
+): { title: string; subtitle: string | null } {
   if (viewer.kind !== 'self') {
-    return { title: `${viewer.name}'s day`, subtitle: `Let's make ${viewer.name}'s next meal count.` };
+    return {
+      title: `${viewer.name}'s day`,
+      // Nothing about today is shown while sharing is paused (the screen says so above).
+      subtitle: guidance.sharingPausedAt ? null : `Let's make ${viewer.name}'s next meal count.`,
+    };
   }
   const hour = hourIn(guidance.generatedAt, guidance.timezone);
   const part = !Number.isFinite(hour) || hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';

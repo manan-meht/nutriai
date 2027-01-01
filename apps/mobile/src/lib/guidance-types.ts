@@ -458,6 +458,9 @@ export interface GuidanceDashboard {
   goals: NutritionGoal[];
   weights: Array<{ measuredAt: string; weightKg: number }>;
   logMealHref: string | null;
+  /** When the person paused sharing, for someone else's view of them:
+   * nothing logged since is in any field here. */
+  sharingPausedAt: string | null;
   skips: SkippedMeal[];
   nextSteps: NextSteps | null;
   micronutrients: MicronutrientPanel | null;

@@ -36,7 +36,7 @@ export function ClientCard({ client, onOpen, onRemove }: ClientCardProps) {
             <div className="w-10 h-10 rounded-full bg-purple-100 flex items-center justify-center flex-shrink-0">
               <span className="text-sm font-bold text-purple-700">{initials}</span>
             </div>
-            {isActive && (
+            {isActive && !client.sharingPausedAt && (
               <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-400 border-2 border-white rounded-full" />
             )}
           </div>
@@ -46,7 +46,11 @@ export function ClientCard({ client, onOpen, onRemove }: ClientCardProps) {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {isActive ? (
+          {client.sharingPausedAt ? (
+            <span className="text-xs font-medium px-2 py-1 rounded-full bg-gray-100 text-gray-600">
+              Sharing paused
+            </span>
+          ) : isActive ? (
             <span className="text-xs font-medium px-2 py-1 rounded-full bg-green-50 text-green-700">
               Sending data
             </span>

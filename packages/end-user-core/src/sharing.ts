@@ -1,13 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ContactType } from "./otp";
 
+/** Pausing hides what's logged from now on from whoever tracks this person
+ * (nutrition-core's sharing.ts enforces it); resuming shares all of it
+ * again. Pausing twice, say from two open tabs, keeps the first time:
+ * moving it later would reveal the meals logged in between. */
 export async function setSharingPaused(db: SupabaseClient, contactId: string, contactType: ContactType, paused: boolean): Promise<void> {
-  await db.from("end_user_access_settings").upsert({
+  if (paused && (await isSharingPaused(db, contactId))) return;
+  const { error } = await db.from("end_user_access_settings").upsert({
     contact_id: contactId,
     contact_type: contactType,
     paused_at: paused ? new Date().toISOString() : null,
     updated_at: new Date().toISOString(),
   });
+  // Said out loud: a pause that wasn't saved still shares every meal.
+  if (error) throw new Error(`Couldn't save the sharing setting: ${error.message}`);
 }
 
 export async function requestRemoval(db: SupabaseClient, contactId: string, contactType: ContactType): Promise<void> {

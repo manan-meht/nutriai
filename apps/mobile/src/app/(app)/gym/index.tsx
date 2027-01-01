@@ -251,6 +251,7 @@ export default function GymClientListScreen() {
             subtitle={subtitleFor(item)}
             mealCount={item.mealCount}
             lastMealAt={item.lastMealAt}
+            sharingPaused={!!item.sharingPausedAt}
             macroSummary={item.macroSummary}
             scoreQuery={{ clientId: item.id }}
             onPress={() => router.push(`/gym/${item.id}`)}

@@ -36,6 +36,8 @@ export interface GuidanceRows {
   meal_nutrient_facts?: Row[];
   /** Account owners, for the preview whitelist (release.ts). */
   profiles?: Row[];
+  /** Who has paused sharing. Optional: absent means nobody. */
+  end_user_access_settings?: Row[];
 }
 
 type Table = keyof GuidanceRows;

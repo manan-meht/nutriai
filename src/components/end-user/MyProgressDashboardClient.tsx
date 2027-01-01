@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { pauseSharingHint } from "@nutriai/dashboard-core";
 import type { EndUserDashboard } from "@/lib/end-user/dashboard-service";
 import type { TrustedDevice } from "@/lib/end-user/session";
 import {
@@ -45,6 +46,7 @@ export function MyProgressDashboardClient({
 }) {
   const router = useRouter();
   const [paused, setPaused] = useState(dashboard.isPaused);
+  const [pauseFailed, setPauseFailed] = useState(false);
   const [removalRequested, setRemovalRequested] = useState(false);
   const [devices, setDevices] = useState<TrustedDevice[] | null>(null);
   const [showDevices, setShowDevices] = useState(false);
@@ -68,7 +70,15 @@ export function MyProgressDashboardClient({
   async function handleTogglePause() {
     const next = !paused;
     setPaused(next);
-    await pauseSharingAction(next);
+    setPauseFailed(false);
+    try {
+      await pauseSharingAction(next);
+    } catch {
+      // Showing "paused" while meals are still shared would be worse than
+      // the failure.
+      setPaused(!next);
+      setPauseFailed(true);
+    }
   }
 
   async function handleRequestRemoval() {
@@ -135,10 +145,13 @@ export function MyProgressDashboardClient({
             {paused ? "Resume sharing" : "Pause sharing"}
           </button>
           <p className="text-xs text-neutral-400">
-            {paused
-              ? "New meals you log won't be shared until you resume."
-              : "Pausing keeps your WhatsApp logging working — it just stops sharing new meals with the person above."}
+            {pauseSharingHint(paused)}
           </p>
+          {pauseFailed && (
+            <p role="alert" className="text-xs text-red-600">
+              That didn&apos;t save, so nothing has changed. Please try again.
+            </p>
+          )}
           <button
             onClick={handleRequestRemoval}
             disabled={removalRequested}

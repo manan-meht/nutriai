@@ -195,6 +195,8 @@ function fakeDb(
         };
         return { select: () => chain };
       }
+      // Nobody in this fixture has paused sharing.
+      if (table === "end_user_access_settings") return { select: () => ({ in: async () => ({ data: [], error: null }) }) };
       throw new Error(`unexpected table ${table}`);
     },
   };

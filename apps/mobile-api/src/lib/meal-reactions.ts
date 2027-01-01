@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchSharingPauses, isHiddenByPause } from "@nutriai/nutrition-core";
 
 // Family-loop reaction handling for the mobile app — mirrors the web app's
 // reactToMeal server action (src/app/(adults)/adults/dashboard/actions.ts)
@@ -48,7 +49,7 @@ export async function reactToMeal(input: {
 
   const { data: contact } = await supabase
     .from("adults_contacts")
-    .select("id, whatsapp_number")
+    .select("id, whatsapp_number, relationship_type")
     .eq("id", contactId)
     .eq("caregiver_id", reactorProfileId)
     .single();
@@ -56,11 +57,14 @@ export async function reactToMeal(input: {
 
   const { data: meal } = await supabase
     .from("meal_logs")
-    .select("id, meal_type")
+    .select("id, meal_type, logged_at")
     .eq("id", mealLogId)
     .eq("adults_contact_id", contactId)
     .single();
   if (!meal) return { error: "Meal not found" };
+  // A meal hidden by "Pause sharing" isn't there, as far as they can tell.
+  const pauses = await fetchSharingPauses(admin, [contact]);
+  if (isHiddenByPause(meal.logged_at, pauses[contactId])) return { error: "Meal not found" };
 
   const { error: insertError } = await admin
     .from("meal_reactions")

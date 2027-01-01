@@ -102,6 +102,9 @@ export interface ProfileDashboardProfile {
   targetWeightKg?: number;
   /** adults-only for now — gym clients have no avatar-upload flow yet. */
   photoUrl?: string;
+  /** Set while this person has sharing paused, for someone else's view of
+   * them: `meals` then stops at that moment. Never set in their own view. */
+  sharingPausedAt?: string;
 }
 
 export interface ProfileDashboardData {
@@ -154,6 +157,7 @@ export function adaptAdultsContactDetails({ contact, meals }: AdultsContactDetai
       relationshipType: contact.relationshipType,
       relationship: contact.relationship,
       photoUrl: contact.photoUrl,
+      sharingPausedAt: contact.sharingPausedAt,
       timezone: contact.timezone,
       dateOfBirth: contact.dateOfBirth,
       metabolicEquationSex: contact.metabolicEquationSex,
@@ -174,6 +178,7 @@ export function adaptClientDetails({ client, meals, workouts, biomarkers }: Clie
   return {
     profile: {
       id: client.id,
+      sharingPausedAt: client.sharingPausedAt,
       fullName: client.fullName,
       whatsappNumber: client.whatsappNumber,
       age: client.age,

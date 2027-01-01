@@ -146,13 +146,13 @@ export async function getOrCreateWorkspace(userId: string, coachName?: string) {
 }
 
 export async function getClients(workspaceId: string, supabase: SupabaseClient) {
-  return getClientsCore(workspaceId, supabase);
+  return getClientsCore(workspaceId, supabase, createServiceClient());
 }
 
 /** Previously-removed clients — mirrors the main app's getRemovedClients
  * (src/app/(gym)/gym/dashboard/actions.ts). */
 export async function getRemovedClients(workspaceId: string, supabase: SupabaseClient) {
-  return getRemovedClientsCore(workspaceId, supabase);
+  return getRemovedClientsCore(workspaceId, supabase, createServiceClient());
 }
 
 /** Soft-delete: preserves the client's historical data while freeing an

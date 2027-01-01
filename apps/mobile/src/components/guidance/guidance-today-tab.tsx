@@ -214,16 +214,18 @@ export function GuidanceTodayTab({
       <GText variant="display" accessibilityRole="header" style={{ marginTop: 2 }}>
         {title}
       </GText>
-      <GText variant="h3" tone="accent" style={{ marginTop: 2, fontWeight: '500' }}>
-        {subtitle}
-      </GText>
+      {subtitle && (
+        <GText variant="h3" tone="accent" style={{ marginTop: 2, fontWeight: '500' }}>
+          {subtitle}
+        </GText>
+      )}
 
       <View style={{ marginTop: 20, gap: 14 }}>
         {/* The day's numbers lead, then the week's habit, then the meal
             suggestion (2026-12-15: data before recommendations). */}
         <TodaySoFar guidance={guidance} actions={actions} />
         {guidance.nextSteps && <HabitTodayCard habit={guidance.nextSteps.habit} actions={actions} />}
-        <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />
+        {!guidance.sharingPausedAt && <NextMealCard guidance={guidance} viewer={viewer} actions={actions} />}
         <RecentMeal guidance={guidance} />
       </View>
 

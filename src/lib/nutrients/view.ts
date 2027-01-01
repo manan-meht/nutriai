@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { withoutPausedMeals } from "@nutriai/nutrition-core";
+
 import { localDate } from "@/lib/guidance/daily-totals";
 
 import { MICRO_KEYS } from "./catalog";
@@ -59,6 +61,9 @@ export interface LoadMicronutrientParams {
    * every other Progress card. Used whenever it returns a value; otherwise
    * the meal-count rule in loggingStatusFor applies. */
   loggingStatus?: (date: string) => LoggingStatus | null;
+  /** Leaves out what "Pause sharing" hides from this viewer (nutrition-core's
+   * sharing.ts). */
+  pausedAt?: string | null;
   /** Clarifications already asked recently, to avoid repeating them. */
   alreadyAsked?: ReadonlySet<NonNullable<Extract<NextStep, { kind: "clarify" }>["key"]>>;
 }
@@ -115,7 +120,7 @@ export async function loadMicronutrientPeriod(db: SupabaseClient, params: LoadMi
     .eq(mealLogSubjectColumn(params.contactType), params.contactId)
     .gte("logged_at", sinceIso);
   if (error) throw new Error("meals read failed");
-  const meals = ((mealRows ?? []) as Array<{ id: string; logged_at: string }>)
+  const meals = withoutPausedMeals((mealRows ?? []) as Array<{ id: string; logged_at: string }>, params.pausedAt)
     .map((m) => ({ id: m.id, date: localDate(m.logged_at, params.timezone) }))
     .filter((m) => m.date >= earliest && m.date <= params.end);
 

@@ -31,6 +31,7 @@ import type { ProfileDashboardData } from "@/lib/dashboard/profile-dashboard-typ
 import type { GuidanceActions } from "@/lib/guidance/bound-actions";
 import type { GuidanceDashboard } from "@/lib/guidance/view";
 import { GuidanceModeOffBar } from "@/components/guidance/GuidanceModeSwitch";
+import { SharingPausedNotice } from "@/components/shared/dashboard/SharingPausedNotice";
 import { GuidanceScreen, GuidanceSetupPrompt, type GuidanceViewer } from "@/components/guidance/GuidanceScreen";
 
 const ActivityHeatmap = dynamic(() => import("@/components/gym/dashboard/ActivityHeatmap").then((m) => m.ActivityHeatmap), { ssr: false });
@@ -370,6 +371,10 @@ export function ProfileDashboard({
         {/* Guidance mode's switch leads the page, as the off state of the
             same switch the Guidance screen shows in its header. */}
         {!guidanceSetup && guidanceSwitch && <GuidanceModeOffBar dm={dm} {...guidanceSwitch} />}
+
+        {profile.sharingPausedAt && (
+          <SharingPausedNotice firstName={firstName} pausedAt={profile.sharingPausedAt} timezone={profile.timezone} dm={dm} />
+        )}
 
         {/* Health-markers completeness nudge — shown above everything else
             so it's the first thing a caregiver/participant sees when

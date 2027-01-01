@@ -18,7 +18,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useFoodBalanceScore } from '@/hooks/use-food-balance-score';
 import { api, type AccessCodeResult, type BiomarkerLog, type FoodBalanceProfileFields, type MealLog, type WorkoutLog } from '@/lib/api';
-import { filterByDateRange, getDateRangeDayCount, DEFAULT_DASHBOARD_DATE_RANGE, recommendProteinGrams, type DashboardDateRange } from '@nutriai/dashboard-core';
+import { filterByDateRange, getDateRangeDayCount, DEFAULT_DASHBOARD_DATE_RANGE, recommendProteinGrams, sharingPausedNotice, type DashboardDateRange } from '@nutriai/dashboard-core';
 import { NUTRITION_GOAL_LABELS } from '@/lib/goals';
 import { calculateEnergyTargetRange, proteinTargetG, mapDerivedToLegacyActivityLevel, type FoodBalanceUserProfile } from '@nutriai/health-scoring';
 import { buildMealShareData } from '@/lib/meal-share/types';
@@ -53,6 +53,9 @@ interface PersonLike extends FoodBalanceProfileFields {
   inviteSentAt?: string;
   inviteAcceptedAt?: string;
   lastMessageAt?: string;
+  /** Set while they have sharing paused: `meals` stops at that moment. */
+  sharingPausedAt?: string;
+  timezone?: string;
 }
 
 // Shared by (app)/adults/[contactId].tsx and (app)/gym/[clientId].tsx —
@@ -360,6 +363,14 @@ export function PersonDetail({
             {/* Guidance mode's switch leads the page, as the off state of
                 the same switch the Guidance view shows at its top. */}
             {guidanceSwitch('tracking')}
+
+            {person.sharingPausedAt && (
+              <ThemedView type="backgroundElement" style={styles.card}>
+                <ThemedText type="small">
+                  {sharingPausedNotice(person.fullName.trim().split(/\s+/)[0], person.sharingPausedAt, person.timezone)}
+                </ThemedText>
+              </ThemedView>
+            )}
 
             {/* Highest-priority item on this page until connected — mirrors
                 the web dashboard's invite status badge/InviteCard (see

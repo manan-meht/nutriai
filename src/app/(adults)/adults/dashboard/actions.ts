@@ -24,7 +24,10 @@ import {
   getContacts as getContactsCore,
   getRemovedContacts as getRemovedContactsCore,
   getOrCreateWorkspace,
+  fetchSharingPauses,
+  isHiddenByPause,
   resolveSignedMealPhotoUrls,
+  withoutPausedMeals,
 } from "@nutriai/nutrition-core";
 import type { AdultsContact, AdultsGoal } from "@nutriai/nutrition-core";
 import { deriveActivityLevel, type DailyMovementLevel, type WeeklyModerateActivity, type StrengthExerciseFrequency } from "@nutriai/health-scoring";
@@ -158,6 +161,10 @@ export async function getContactDetails(contactId: string): Promise<AdultsContac
 
   if (!contactRes.data) return null;
   const c = contactRes.data;
+  // While they have sharing paused, nothing they logged since is shown or
+  // counted here.
+  const sharingPausedAt = (await fetchSharingPauses(createServiceClient(), [c]))[contactId];
+  const rawMeals = withoutPausedMeals(mealsRes.data ?? [], sharingPausedAt);
 
   // whatsapp_conversations has RLS enabled with no policies (service-role
   // only, same "internal-only table" convention as payment_webhook_events)
@@ -186,8 +193,9 @@ export async function getContactDetails(contactId: string): Promise<AdultsContac
     lastMessageAt: conversation?.last_message_at ?? undefined,
     createdAt: c.created_at,
     trackedBiomarkers: c.tracked_biomarkers ?? [],
-    mealCount: mealsRes.data?.length ?? 0,
-    lastMealAt: mealsRes.data?.[0]?.logged_at,
+    sharingPausedAt,
+    mealCount: rawMeals.length,
+    lastMealAt: rawMeals[0]?.logged_at,
     timezone: c.timezone ?? "Asia/Kolkata",
     remindersEnabled: c.reminders_enabled ?? false,
     reminderTimes: Array.isArray(c.reminder_times) ? c.reminder_times : ["08:00", "12:00", "19:00"],
@@ -216,7 +224,6 @@ export async function getContactDetails(contactId: string): Promise<AdultsContac
     })),
   };
 
-  const rawMeals = mealsRes.data ?? [];
   // NOTE: the names below must line up with the promise order in the
   // array. They did not once before: the reactions lookup was inserted in
   // the middle of what had been a two-promise array without renaming, so
@@ -585,7 +592,7 @@ export async function updateContact(
   if (formData.relationshipType === "self") {
     const { data: target } = await supabase
       .from("adults_contacts")
-      .select("workspace_id")
+      .select("workspace_id, relationship_type")
       .eq("id", contactId)
       .maybeSingle();
     if (target?.workspace_id) {
@@ -601,6 +608,10 @@ export async function updateContact(
         return { error: `${clash.full_name} is already set as you. Change that first.` };
       }
     }
+    // Your own profile ignores "Pause sharing" (there's nobody to hide
+    // from), so someone who has paused can't be turned into you.
+    const pauses = await fetchSharingPauses(createServiceClient(), [{ id: contactId, relationship_type: target?.relationship_type }]);
+    if (pauses[contactId]) return { error: "This person has paused sharing, so they can't be set as you." };
   }
 
   const { error } = await supabase
@@ -723,13 +734,16 @@ export async function reactToMeal(
 
   const { data: meal, error: mealError } = await supabase
     .from("meal_logs")
-    .select("id, meal_type, adults_contact_id")
+    .select("id, meal_type, adults_contact_id, logged_at")
     .eq("id", mealLogId)
     .eq("adults_contact_id", contactId)
     .single();
   if (mealError || !meal) return { error: "Meal not found" };
 
   const admin = createServiceClient();
+  // A meal hidden by "Pause sharing" isn't there, as far as they can tell.
+  const pauses = await fetchSharingPauses(admin, [contact]);
+  if (isHiddenByPause(meal.logged_at, pauses[contactId])) return { error: "Meal not found" };
   const { error: insertError } = await admin
     .from("meal_reactions")
     .insert({ meal_log_id: mealLogId, reactor_profile_id: user.id, emoji });
