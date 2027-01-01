@@ -225,4 +225,42 @@ describe("the tracked person's own Guidance (me/), signed in with a WhatsApp cod
       expect((await postOwn("session-ravi", op, {})).status).toBe(404);
     }
   });
+
+  // Food Quality answers on the same routes (src/lib/food-quality).
+  describe("Food Quality", () => {
+    beforeEach(() => {
+      process.env.FOOD_QUALITY_ENABLED = "true";
+      mockUsers["token-coach"] = "profile-coach";
+    });
+    afterEach(() => {
+      delete process.env.FOOD_QUALITY_ENABLED;
+      delete mockUsers["token-coach"];
+    });
+    const json = async (r: Promise<Response>) => (await r).json();
+
+    it("is set by the coach, seen by their client, and held to the lock", async () => {
+      const data = ownRows();
+      mockDb = makeGuidanceDb(data);
+      expect(await json(post("token-coach", "fq-goal", { type: "gym", id: RAVI, targetPercentage: 12 }))).toMatchObject({ ok: true, goal: { targetPercentage: 12 } });
+      expect(await json(postOwn("session-ravi", "fq-view", {}))).toMatchObject({ ok: true, view: { state: "on", goal: { targetPercentage: 12 }, permissions: { setTarget: false } } });
+      expect(await json(postOwn("session-ravi", "fq-goal", { targetPercentage: 50 }))).toMatchObject({ ok: false, kind: "forbidden" });
+      expect(await json(post("token-stranger", "fq-view", { type: "gym", id: RAVI }))).toMatchObject({ ok: false, kind: "not_found" });
+      expect(data.food_quality_goals).toHaveLength(1);
+    });
+
+    it("gives a coach their own clients only, whatever id is sent", async () => {
+      mockDb = makeGuidanceDb(ownRows());
+      expect(await json(post("token-coach", "fq-overview", { type: "gym", id: "all" }))).toMatchObject({ ok: true, overview: { clients: [{ clientId: RAVI }] } });
+      expect(await json(post("token-stranger", "fq-overview", { type: "gym", id: RAVI }))).toMatchObject({ ok: true, overview: { clients: [] } });
+      expect((await post(null, "fq-overview", { type: "gym", id: "all" })).status).toBe(401);
+      // A client's own session has no way to the coach's table.
+      expect((await postOwn("session-ravi", "fq-overview", {})).status).toBe(404);
+    });
+
+    it("says it isn't available while it's switched off", async () => {
+      delete process.env.FOOD_QUALITY_ENABLED;
+      mockDb = makeGuidanceDb(ownRows());
+      expect(await json(post("token-coach", "fq-view", { type: "gym", id: RAVI }))).toMatchObject({ ok: false, kind: "unavailable" });
+    });
+  });
 });

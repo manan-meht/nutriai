@@ -1,5 +1,6 @@
 import { applyCoachFoodQualityDefault } from "@nutriai/nutrition-core";
 
+import { backfillFoodQuality } from "@/lib/food-quality/backfill";
 import { setCoachDefault, setGoal, setGoalForClients } from "@/lib/food-quality/goals";
 import { loadFoodQualityOverview } from "@/lib/food-quality/overview";
 import { classifySavedMeal } from "@/lib/food-quality/record";
@@ -201,16 +202,16 @@ describe("a coach's default and several clients at once", () => {
     await setGoal(db, { ...coached, actor: COACH, change: { targetPercentage: 8 } });
     expect(await setCoachDefault(db, { coachProfileId: "coach-1", targetPercentage: 15, enabled: true, clientCanEdit: true })).toEqual({ ok: true });
     expect(openGoal("gym_client_id", "client-1")).toMatchObject({ target_percentage: 8 });
-    expect(await applyCoachFoodQualityDefault(db, { clientId: "client-1", coachProfileId: "coach-1", now: NOW })).toBe(false);
-    expect(await applyCoachFoodQualityDefault(db, { clientId: "client-2", coachProfileId: "coach-1", now: NOW })).toBe(true);
+    expect(await applyCoachFoodQualityDefault(() => db, { clientId: "client-1", coachProfileId: "coach-1", now: NOW })).toBe(false);
+    expect(await applyCoachFoodQualityDefault(() => db, { clientId: "client-2", coachProfileId: "coach-1", now: NOW })).toBe(true);
     expect(openGoal("gym_client_id", "client-1")).toMatchObject({ target_percentage: 8 });
     expect(openGoal("gym_client_id", "client-2")).toMatchObject({ target_percentage: 15, client_can_edit: true, origin: "coach_default" });
   });
 
   it("does nothing for a coach without a default, or with it switched off", async () => {
-    expect(await applyCoachFoodQualityDefault(db, { clientId: "client-2", coachProfileId: "coach-1", now: NOW })).toBe(false);
+    expect(await applyCoachFoodQualityDefault(() => db, { clientId: "client-2", coachProfileId: "coach-1", now: NOW })).toBe(false);
     await setCoachDefault(db, { coachProfileId: "coach-1", targetPercentage: 15, enabled: false, clientCanEdit: false });
-    expect(await applyCoachFoodQualityDefault(db, { clientId: "client-2", coachProfileId: "coach-1", now: NOW })).toBe(false);
+    expect(await applyCoachFoodQualityDefault(() => db, { clientId: "client-2", coachProfileId: "coach-1", now: NOW })).toBe(false);
     expect(goals()).toHaveLength(0);
   });
 
@@ -465,5 +466,41 @@ describe("the coach's table", () => {
     rows.end_user_access_settings = [{ contact_id: "client-1", paused_at: "2026-12-14T00:00:00Z" }];
     const result = await loadFoodQualityOverview(db, { coachProfileId: "coach-1", now: NOW });
     expect(result).toMatchObject({ ok: true, overview: { clients: [{ sharingPaused: true, sevenDays: { percentage: null }, mealsToReview: 0 }, {}] } });
+  });
+});
+
+describe("the backfill", () => {
+  beforeEach(async () => {
+    await setGoal(db, { ...coached, actor: COACH, change: { targetPercentage: 10 } });
+    addMeal("a", 3, [food("Donut", 300)]);
+    addMeal("b", 2, [food("Pizza", 600)]);
+    addMeal("c", 1, [food("Apple", 100)]);
+    addMeal("theirs", 1, [food("Donut", 300)], { client_id: "client-2" });
+  });
+  const run = (opts: Partial<Parameters<typeof backfillFoodQuality>[1]>) => backfillFoodQuality(db, { dryRun: true, limit: 100, days: 30, now: NOW, ...opts });
+
+  it("says what it would do and writes nothing unless told to", async () => {
+    expect(await run({})).toMatchObject({ people: 1, toClassify: 3, written: 0, discretionaryKcal: 300, unknownKcal: 600, partlyUnknown: 1, estimatedAiCostUsd: 0 });
+    expect(rows.food_quality_analyses ?? []).toHaveLength(0);
+  });
+
+  it("carries on where it stopped, never touching the meals themselves", async () => {
+    const before = JSON.stringify(rows.meal_logs);
+    expect(await run({ dryRun: false, limit: 2 })).toMatchObject({ written: 2, failed: 0 });
+    expect(rows.food_quality_analyses!.map((a) => a.meal_log_id).sort()).toEqual(["b", "c"]);
+    expect(await run({ dryRun: false })).toMatchObject({ toClassify: 1, written: 1, alreadyDone: 2 });
+    expect(await run({ dryRun: false })).toMatchObject({ toClassify: 0, written: 0 });
+    expect(rows.food_quality_analyses!.every((a) => a.gym_client_id === "client-1")).toBe(true);
+    expect(JSON.stringify(rows.meal_logs)).toBe(before);
+  });
+
+  it("redoes an older version only when asked, and keeps corrections", async () => {
+    await run({ dryRun: false });
+    const key = (analysisOf("a")!.components as Row[])[0].key;
+    await correctFood(db, { ...coached, actor: COACH, input: { mealId: "a", componentKey: key, category: "WHOLE_FOOD" } });
+    for (const a of rows.food_quality_analyses!) Object.assign(a, { framework_version: "0.9", input_hash: "old" });
+    expect(await run({ dryRun: false })).toMatchObject({ toClassify: 0 });
+    expect(await run({ dryRun: false, reclassify: true })).toMatchObject({ toClassify: 3, written: 3 });
+    expect(analysisOf("a")).toMatchObject({ framework_version: "1.0", discretionary_kcal: 0, source: "COACH_CORRECTED" });
   });
 });

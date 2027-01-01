@@ -95,7 +95,7 @@ export async function addClient(
   if (error || !client) return { error: error?.message ?? "Failed to add client" };
 
   // The coach's default Food Quality target, if they've set one.
-  await applyCoachFoodQualityDefault(createServiceClient(), { clientId: client.id, coachProfileId: trainerId });
+  await applyCoachFoodQualityDefault(createServiceClient, { clientId: client.id, coachProfileId: trainerId });
 
   return { clientId: client.id };
 }

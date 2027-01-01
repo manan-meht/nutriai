@@ -34,6 +34,11 @@ export const FOOD_QUALITY_CONFIG = {
     replyWindowHours: 12,
   },
 
+  whatsapp: {
+    /** A meal reply mentions discretionary calories from this many up. */
+    minKcalToMention: 50,
+  },
+
   status: {
     /** Within this many percentage points of the target reads "At target". */
     atTargetTolerance: 0.1,

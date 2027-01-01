@@ -196,7 +196,7 @@ function highImpactAmbiguityDecision(question: string) {
 
 /** Wires up the common mocks every test needs, and returns the imported
  * modules so each test can further configure per-test return values. */
-async function setup(contactOverrides: Record<string, unknown> = {}, opts: { guidance?: unknown } = {}) {
+async function setup(contactOverrides: Record<string, unknown> = {}, opts: { guidance?: unknown; foodQuality?: { classify: jest.Mock; reply?: jest.Mock } } = {}) {
   jest.resetModules();
   const fakeDb = makeFakeSupabase({ ...contact, ...contactOverrides });
   jest.doMock("@supabase/supabase-js", () => ({ createClient: () => fakeDb }));
@@ -207,6 +207,13 @@ async function setup(contactOverrides: Record<string, unknown> = {}, opts: { gui
     ...jest.requireActual("@/lib/guidance/whatsapp"),
     loadWhatsAppGuidance: jest.fn().mockResolvedValue(opts.guidance ?? null),
   }));
+  // Food Quality likewise: off unless a test turns it on.
+  jest.doMock("@/lib/food-quality/whatsapp", () => ({
+    ...jest.requireActual("@/lib/food-quality/whatsapp"),
+    loadWhatsAppFoodQuality: jest.fn().mockResolvedValue(opts.foodQuality ? { person: { rules: [], dailyCalorieGoal: 2000 } } : null),
+    foodQualityReply: opts.foodQuality?.reply ?? jest.fn().mockResolvedValue(null),
+  }));
+  jest.doMock("@/lib/food-quality/record", () => ({ classifySavedMeal: opts.foodQuality?.classify ?? jest.fn().mockResolvedValue(null) }));
 
   const foodAnalyzer = await import("@/lib/ai/food-analyzer");
   (foodAnalyzer.resolveMealLabel as jest.Mock).mockImplementation((t: string) => t);
@@ -610,5 +617,65 @@ describe("handleIncomingMessage — Nutrition Guidance mode", () => {
 
     const opts = (foodAnalyzer.buildAutoSaveMessage as jest.Mock).mock.calls[0][3];
     expect(opts.guidance).toBeUndefined();
+  });
+});
+
+// Food Quality on top of the same flow (src/lib/food-quality). What's asked
+// and how it's understood is covered in food-quality-whatsapp.test.ts; here,
+// that it's added to the reply and never gets in the meal's way.
+describe("with Food Quality on", () => {
+  afterEach(() => jest.resetModules());
+
+  const { assessMeal } = jest.requireActual("@nutriai/dashboard-core");
+  const pizza = assessMeal({ foods: [{ name: "Pizza", calories: 600 }], totalCalories: 600 });
+  const sent = (send: unknown) => (send as jest.Mock).mock.calls.map((c) => String(c[1])).join("\n---\n");
+
+  it("asks for the labels in the same call, and ends the reply with the one question", async () => {
+    const classify = jest.fn().mockResolvedValue(pizza);
+    const { fakeDb, foodAnalyzer, sendTextMessage, handleIncomingMessage } = await setup({}, { foodQuality: { classify } });
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis());
+    await handleIncomingMessage({ from: "911234567890", type: "text", text: "pizza from a local restaurant with Priya" } as never);
+
+    expect(foodAnalyzer.analyzeFood).toHaveBeenCalledTimes(1);
+    expect(foodAnalyzer.analyzeFood).toHaveBeenCalledWith(expect.objectContaining({ foodQualityFields: true }));
+    expect(classify).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mealId: "meal-1", message: "local restaurant", trigger: "ingestion" }));
+    expect(fakeDb._mealLogs).toHaveLength(1);
+    expect(sent(sendTextMessage)).toMatch(/Logged lunch ✅[\s\S]*1\. Homemade\n2\. Local restaurant/);
+    // Only the words about how it was made are kept with the conversation.
+    expect(fakeDb._conversation().pending_meal.said_cues).toBe("local restaurant");
+  });
+
+  it("doesn't ask when the meal has already had a question", async () => {
+    const { foodAnalyzer, sendTextMessage, handleIncomingMessage } = await setup({}, { foodQuality: { classify: jest.fn().mockResolvedValue(pizza) } });
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis({ clarification_was_asked: true }));
+    await handleIncomingMessage(photoMsg, photoBuffer);
+    expect(sent(sendTextMessage)).not.toMatch(/Was this pizza/);
+  });
+
+  it("logs the meal and replies as usual when classification fails", async () => {
+    const { fakeDb, foodAnalyzer, sendTextMessage, handleIncomingMessage } = await setup({}, { foodQuality: { classify: jest.fn().mockResolvedValue(null) } });
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis());
+    await handleIncomingMessage(photoMsg, photoBuffer);
+    expect(fakeDb._mealLogs).toHaveLength(1);
+    expect(sent(sendTextMessage)).toMatch(/Logged lunch ✅/);
+  });
+
+  it("answers a question about it without logging anything, and survives failing to", async () => {
+    const reply = jest.fn().mockResolvedValueOnce("About 300 kcal discretionary").mockRejectedValueOnce(new Error("down"));
+    const { fakeDb, foodAnalyzer, sendTextMessage, handleIncomingMessage } = await setup({}, { foodQuality: { classify: jest.fn().mockResolvedValue(null), reply } });
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis());
+    await handleIncomingMessage({ from: "911234567890", type: "text", text: "how much junk food this week?" } as never);
+    expect(sent(sendTextMessage)).toBe("About 300 kcal discretionary");
+    expect(fakeDb._mealLogs).toHaveLength(0);
+
+    await handleIncomingMessage({ from: "911234567890", type: "text", text: "dal and rice" } as never);
+    expect(fakeDb._mealLogs).toHaveLength(1);
+  });
+
+  it("asks the analyzer for nothing extra when it's off", async () => {
+    const { foodAnalyzer, handleIncomingMessage } = await setup();
+    (foodAnalyzer.analyzeFood as jest.Mock).mockResolvedValue(realFoodAnalysis());
+    await handleIncomingMessage(photoMsg, photoBuffer);
+    expect((foodAnalyzer.analyzeFood as jest.Mock).mock.calls[0][0]).not.toHaveProperty("foodQualityFields");
   });
 });

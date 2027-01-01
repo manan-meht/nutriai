@@ -8,17 +8,18 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 /**
  * Copies the coach's default target onto a new client. Does nothing when the
  * coach has no default, or has switched it off, or the client already has a
- * target. `admin` must be a service-role client: both tables are closed to
- * everyone else.
+ * target. `getAdmin` must return a service-role client: both tables are
+ * closed to everyone else.
  *
  * Never throws. The client has been added by now, and that must stand
  * whether or not this works.
  */
 export async function applyCoachFoodQualityDefault(
-  admin: SupabaseClient,
+  getAdmin: () => SupabaseClient,
   params: { clientId: string; coachProfileId: string; timezone?: string | null; now?: Date }
 ): Promise<boolean> {
   try {
+    const admin = getAdmin();
     const { data, error } = await admin
       .from("food_quality_coach_defaults")
       .select("target_percentage, enabled, client_can_edit")

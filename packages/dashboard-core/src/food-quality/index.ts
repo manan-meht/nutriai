@@ -9,3 +9,4 @@ export { findAmbiguity, NOT_SURE_OPTION } from "./ambiguities";
 export { foodKey } from "./names";
 export * from "./view-types";
 export * from "./overview";
+export * from "./replies";

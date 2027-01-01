@@ -467,7 +467,7 @@ export async function addClient(formData: {
   if (error || !client) throw new Error(error?.message ?? "Failed to add client");
 
   // The coach's default Food Quality target, if they've set one.
-  await applyCoachFoodQualityDefault(createServiceClient(), { clientId: client.id, coachProfileId: user.id });
+  await applyCoachFoodQualityDefault(createServiceClient, { clientId: client.id, coachProfileId: user.id });
 
   if (formData.dailyMovementLevel || formData.weeklyModerateActivity || formData.strengthExerciseFrequency) {
     trackActivityProfileEvent("activity_profile_saved", {

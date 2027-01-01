@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { classifySavedMeal } from "@/lib/food-quality/record";
+
 import {
   forbidden,
   getGuidanceState,
@@ -301,6 +303,7 @@ export async function confirmPlannedMeal(
   // Min and max are the same figure: there's no photo to read a range
   // from, only the planned portion. Unknown nutrients stay null.
   const est = suggestion.estimate;
+  const foods = suggestion.components.map((c) => ({ name: c.food, quantity: c.portion, estimated_cooked_weight_grams: `${c.grams}g` }));
   const insert = await db
     .from("meal_logs")
     .insert({
@@ -309,7 +312,7 @@ export async function confirmPlannedMeal(
       trainer_id: (isGym ? e.trainer_id : e.caregiver_id) ?? null,
       meal_type: suggestion.slot,
       logged_at: now.toISOString(),
-      foods: suggestion.components.map((c) => ({ name: c.food, quantity: c.portion, estimated_cooked_weight_grams: `${c.grams}g` })),
+      foods,
       total_calories_min: est.calories,
       total_calories_max: est.calories,
       total_protein_min: est.protein,
@@ -329,6 +332,14 @@ export async function confirmPlannedMeal(
   if (insert.error || !insert.data) return writeFailed("log planned meal", insert.error ?? { message: "no row returned" });
 
   const mealLogId = String(insert.data.id);
+  // Food Quality, for someone who has it on. Never throws.
+  await classifySavedMeal(db, {
+    mealId: mealLogId,
+    isAdults: !isGym,
+    entityId: g.facts.contactId,
+    analysis: { foods, total_calories_min: est.calories, total_calories_max: est.calories },
+    trigger: "ingestion",
+  });
   const link = await db
     .from("nutrition_meal_plans")
     .update({ meal_log_id: mealLogId, updated_at: new Date().toISOString() })

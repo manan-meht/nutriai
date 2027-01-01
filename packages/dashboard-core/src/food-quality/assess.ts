@@ -674,8 +674,23 @@ function pickQuestion(pieces: Piece[], kcal: number[], threshold: number): FoodQ
     componentKey: rule.maxShare < 1 ? piece.key.slice(0, piece.key.lastIndexOf(">")) : piece.key,
     foodName: subject,
     text: rule.question,
-    options: [...rule.options.filter((o) => !o.hidden).map((o) => ({ id: o.id, label: o.label })), { ...NOT_SURE_OPTION }],
+    // Rules list their options in the order evidence is checked. People read
+    // them in the order the question says them.
+    options: [
+      ...rule.options
+        .filter((o) => !o.hidden)
+        .sort((a, b) => askedPosition(a.id) - askedPosition(b.id))
+        .map((o) => ({ id: o.id, label: o.label })),
+      { ...NOT_SURE_OPTION },
+    ],
   };
+}
+
+const ASKED_ORDER = ["homemade", "local_restaurant", "fast_food_chain", "ready_made"];
+/** Options not about preparation keep their own order (sort is stable). */
+function askedPosition(optionId: string): number {
+  const at = ASKED_ORDER.indexOf(optionId);
+  return at < 0 ? ASKED_ORDER.length : at;
 }
 
 function mealClassification(components: FoodQualityComponent[], total: number, discretionary: number, unknown: number): FoodQualityCategory {

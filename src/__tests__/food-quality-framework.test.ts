@@ -120,7 +120,7 @@ describe("uncertainty", () => {
     const m = meal([{ name: "Pizza", calories: 700 }, { name: "Burger", calories: 300 }]);
     expect([m.discretionaryCalories, m.unknownCalories, m.confidence]).toEqual([0, 1000, "LOW"]);
     expect(m.question).toMatchObject({ id: "pizza", componentKey: "pizza", text: "Was this pizza homemade, from a local restaurant or from a fast-food chain?" });
-    expect(m.question!.options.map((o) => o.label)).toEqual(["Fast-food chain", "Homemade", "Local restaurant", "Not sure"]);
+    expect(m.question!.options.map((o) => o.label)).toEqual(["Homemade", "Local restaurant", "Fast-food chain", "Not sure"]);
   });
 
   it("says so in words", () => {

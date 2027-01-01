@@ -147,6 +147,8 @@ export interface StoredFood {
   calories_max?: number | null;
   protein_min?: number | null;
   protein_max?: number | null;
+  /** "120g" or "100-120g". */
+  estimated_cooked_weight_grams?: string | null;
   /** The food model's label, kept with the food (food-analyzer.ts). */
   food_quality?: unknown;
 }
@@ -169,12 +171,24 @@ const midpoint = (min: number | null | undefined, max: number | null | undefined
 /** The meal's calories as every other screen shows them. */
 export const mealKcal = (m: Pick<MealRow, "total_calories_min" | "total_calories_max">): number => Math.round(midpoint(m.total_calories_min, m.total_calories_max));
 
-export function toAssessableFoods(foods: StoredFood[] | null | undefined): AssessableFood[] {
-  return (Array.isArray(foods) ? foods : []).flatMap((f) =>
-    f && typeof f.name === "string" && f.name.trim()
-      ? [{ name: f.name.trim(), calories: midpoint(f.calories_min, f.calories_max), proteinG: f.protein_min == null && f.protein_max == null ? null : midpoint(f.protein_min, f.protein_max), ai: parseAiLabel(f.food_quality) }]
-      : []
-  );
+/** The middle of "100-120g". */
+function grams(text: string | null | undefined): number {
+  const found = (text ?? "").match(/\d+(\.\d+)?/g)?.slice(0, 2).map(Number) ?? [];
+  return found.length ? found.reduce((a, n) => a + n, 0) / found.length : 0;
+}
+
+export function toAssessableFoods(stored: StoredFood[] | null | undefined): AssessableFood[] {
+  const foods = (Array.isArray(stored) ? stored : []).filter((f) => f && typeof f.name === "string" && f.name.trim());
+  // A meal logged from a plan gives its calories once, for the whole meal.
+  // Weight is then the best there is for sharing them out; the assessment
+  // scales what it's given to the meal's total.
+  const byWeight = foods.every((f) => f.calories_min == null && f.calories_max == null);
+  return foods.map((f) => ({
+    name: f.name!.trim(),
+    calories: byWeight ? grams(f.estimated_cooked_weight_grams) : midpoint(f.calories_min, f.calories_max),
+    proteinG: f.protein_min == null && f.protein_max == null ? null : midpoint(f.protein_min, f.protein_max),
+    ai: parseAiLabel(f.food_quality),
+  }));
 }
 
 const MEAL_COLUMNS = "id, logged_at, meal_type, ai_summary, image_url, foods, total_calories_min, total_calories_max";

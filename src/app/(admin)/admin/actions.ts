@@ -1,5 +1,6 @@
 "use server";
 
+import { classifySavedMeal } from "@/lib/food-quality/record";
 import { createServiceClient } from "@/lib/supabase/server";
 import { getAdminSession, canWriteFoodKnowledgeBase, canSeeSubmitterIdentity } from "@/lib/admin/auth";
 import { computeReviewPriority, type ReviewPriority } from "@/lib/admin/review-priority";
@@ -578,7 +579,7 @@ async function applyMacroCorrectionsToMealLog(
   mealLogId: string,
   corrections: Array<{ name: string; caloriesKcal: number; proteinG: number; carbsG: number; fatG: number }>
 ): Promise<void> {
-  const { data: mealLogRow } = await db.from("meal_logs").select("foods").eq("id", mealLogId).single();
+  const { data: mealLogRow } = await db.from("meal_logs").select("foods, client_id, adults_contact_id").eq("id", mealLogId).single();
   if (!mealLogRow) return;
 
   const byName = new Map(corrections.map((c) => [c.name.toLowerCase(), c]));
@@ -614,6 +615,18 @@ async function applyMacroCorrectionsToMealLog(
       total_fat_max: sum("fat_max"),
     })
     .eq("id", mealLogId);
+
+  // Food Quality, for someone who has it on. Never throws.
+  const entityId = mealLogRow.adults_contact_id ?? mealLogRow.client_id;
+  if (entityId) {
+    await classifySavedMeal(db, {
+      mealId: mealLogId,
+      isAdults: mealLogRow.adults_contact_id != null,
+      entityId,
+      analysis: { foods: updatedFoods, total_calories_min: sum("calories_min"), total_calories_max: sum("calories_max") },
+      trigger: "reviewer_edit",
+    });
+  }
 }
 
 /** Turns a reviewer's per-item corrections directly into food_knowledge_base
