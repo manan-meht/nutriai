@@ -7,6 +7,9 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "ios": {
+        "image": "sdk-54"
+      },
       "channel": "development",
       "environment": "development"
     },
@@ -16,13 +19,17 @@
         "buildType": "apk"
       },
       "ios": {
-        "simulator": true
+        "simulator": true,
+        "image": "sdk-54"
       },
       "channel": "preview",
       "environment": "preview"
     },
     "production": {
       "autoIncrement": true,
+      "ios": {
+        "image": "sdk-54"
+      },
       "channel": "production",
       "environment": "production"
     }

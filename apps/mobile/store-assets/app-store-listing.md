@@ -4,6 +4,39 @@ What was submitted for iOS 1.0.0 (build 5, commit 01ba0cd) on 2026-09-16,
 kept here so the next version starts from the live listing rather than a
 guess. Update this file when the listing changes in App Store Connect.
 
+## 1.0.2 — drafted 2027-01-02, not submitted
+
+Same native code as 1.0.1, with the current app inside, so a new install
+opens on today's screens.
+
+**What's New** (only what everyone can see):
+
+> • Signing in with a WhatsApp code now keeps you signed in
+> • Coaches can open their clients from the app
+> • Pausing sharing now hides the meals you log while it's paused
+> • Fixes and performance improvements
+
+**Before submitting, update App Privacy.** Nutrition Guidance's setup asks
+about pregnancy or breastfeeding, past eating disorders, and conditions or
+medications, and the answers are stored with the person's record. None of it
+was in the app when the answers below were given. Apple lists pregnancy
+under **Sensitive Info**, which isn't declared: add it as collected, linked to
+the user, for App Functionality, not used for tracking. The rest falls under
+Health, already declared. Check Play's Data safety and Health apps
+declarations for the same answers.
+
+**Tell App Review about the two betas.** Nutrition Guidance and Food Quality
+are in the build but only appear for invited accounts, and Apple doesn't
+allow hidden features (guideline 2.3.1). The demo account can't show them: it
+has to stay off the billing whitelist (see "App Review information"). Draft
+note:
+
+> This version includes two features in limited beta, switched on by our
+> server for invited accounts only: Nutrition Guidance (daily nutrition
+> targets set after a short health screening) and Food Quality (how much of
+> the day's calories come from sweets, snacks and similar foods). The demo
+> account does not have them. We can enable them on request.
+
 ## App record
 
 - **App name**: `Tistra Health: Family Meals` (30 max; "Tistra Health" alone

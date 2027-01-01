@@ -9,18 +9,25 @@ This app is on **Expo SDK 54** with `expo-updates@29`. Read
 
 ## Current state
 
-OTA is **configured but not yet live for anyone.**
+OTA is **live**. iOS 1.0.1 (8) has been in the App Store since 2026-10-16,
+and Android 1.0.1 (version code 48) receives updates too. Anyone still on
+1.0.0 (iOS build 7, Android version code 46 or lower) has no updates client
+and can only get a new version from the store.
 
-> First OTA-enabled builds: iOS 1.0.1 (8) and Android 1.0.1 (version code
-> 48), both on the `production` channel. Neither has been submitted to a
-> store yet, so no user can receive an update until one is live.
+`app.json` is at **1.0.2**, prepared on 2027-01-02 and not yet built. It has
+the same native code as 1.0.1. It exists because of how a fresh install
+starts: the first open runs the JavaScript inside the store build, and an
+update downloaded then only shows on a later open. Everyone installing 1.0.1
+therefore sees October's app first, without Nutrition Guidance, Food Quality
+or anything else shipped since.
 
-Every build in the stores today — iOS 1.0.0 (7), Android version code 46 —
-was built *before* `expo-updates` was added, so those binaries contain no
-updates client and have no channel. They can never receive an update, and
-publishing one will not reach them. **The first OTA-capable build has to go
-through the App Store and Play review like any other release.** After that,
-OTA works for anyone on that build or later.
+| Version | iOS runtime | Android runtime |
+|---|---|---|
+| 1.0.1 (commit 2127270) | `9e986f02…` | `416c715b…` |
+| 1.0.2 | `0614b7f9…` | `46bd45d0…` |
+
+**While both versions are in use, publish every update twice.** See
+"Reaching 1.0.1 and 1.0.2" below.
 
 ## Prerequisites
 
@@ -31,26 +38,42 @@ eas whoami                  # expect the `mandarth` account
 
 All commands below run from `apps/mobile`.
 
-## The first OTA-enabled builds
+## Building a store release
 
-Nothing special — the configuration is already in `app.json`, so an
-ordinary production build picks it up:
+Start from `main` with a clean `npm ci` at the repo root (never a symlinked
+`node_modules`, which changes the fingerprint), then:
 
 ```sh
 cd apps/mobile
+npm run update:fingerprint    # should match the 1.0.2 row above
 eas build --platform ios --profile production
 eas build --platform android --profile production
 ```
 
-Then submit as usual:
+Build numbers go up by themselves. Then submit:
 
 ```sh
 eas submit --platform ios --latest
-eas submit --platform android --latest
+eas submit --platform android --latest    # goes straight to the production track
 ```
 
-Build from `~/projects/nutriai-fresh`. An abandoned clone under
-`~/Documents` produced one stale build during the iOS launch.
+What the store forms need for this version is in
+`store-assets/app-store-listing.md`, under "1.0.2".
+
+### The iOS build image stays on `sdk-54`
+
+`eas.json` pins `"image": "sdk-54"` for iOS: Xcode 26.0, which also built
+1.0.1 (8). An app built with Xcode 27 quits at launch on iOS 27 unless it
+uses the UIKit scene life cycle ("UIScene life cycle is required"). Expo
+supports that from SDK 57 (`ios.enableSceneSupport` in
+`expo-build-properties`), not in SDK 54. So don't use `latest`, and expect a
+build made on a Mac with Xcode 27 to quit at launch.
+
+The App Store accepts Xcode 26 (required since 2026-04-28), and as of
+2027-01-02 Apple had announced no date for requiring Xcode 27. When it does,
+this app needs SDK 57 or later first. Check
+<https://developer.apple.com/news/upcoming-requirements/> before each
+release.
 
 ## Publishing an update
 
@@ -76,6 +99,24 @@ Nothing publishes automatically. There is no CI in this repository, and
 from the current git branch, which turns publishing to production into
 something that can happen because of which branch you had checked out. A
 test asserts that no script uses it.
+
+### Reaching 1.0.1 and 1.0.2
+
+An update goes only to the version whose settings are in `app.json` and
+`eas.json` when it's published. From `main` that is 1.0.2. To send the same
+code to 1.0.1 as well:
+
+```sh
+cd apps/mobile
+git checkout 2127270 -- app.json eas.json
+npm run update:fingerprint    # must print 9e986f02… and 416c715b…
+npm run update:production -- --message "… (for 1.0.1)"
+git checkout HEAD -- app.json eas.json
+```
+
+If the fingerprints differ, stop: something native has changed since 1.0.1,
+so this code can't go to those phones. Until the 1.0.2 builds are live in
+both stores, the 1.0.1 publish is the one that reaches people.
 
 ## What can go over the air, and what cannot
 
