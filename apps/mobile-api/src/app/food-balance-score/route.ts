@@ -3,6 +3,7 @@ import { getUserFromBearerToken } from "@/lib/supabase";
 import { getContactDetails } from "@/lib/adults";
 import { getClientDetails } from "@/lib/gym";
 import { mapMealLogToFoodBalanceInput, mapRowToFoodBalanceProfile, resolveMacroTargets } from "@/lib/food-balance";
+import { discretionarySharesForScore } from "@/lib/food-balance-food-quality";
 import { personalizeFoodBalanceRecommendations } from "@/lib/food-balance-personalize";
 import { applyRecommendationFeedback, type RecommendationFeedback } from "@/lib/food-balance-feedback";
 import { DEFAULT_DIETARY_PROFILE } from "@/lib/dietary-profile-types";
@@ -85,7 +86,8 @@ export async function GET(request: NextRequest) {
     .limit(1)
     .maybeSingle();
 
-  const meals = details.meals.map((m: any) => mapMealLogToFoodBalanceInput(m));
+  const shares = await discretionarySharesForScore(details.meals.map((m: any) => m.id));
+  const meals = details.meals.map((m: any) => mapMealLogToFoodBalanceInput(m, shares.get(m.id)));
   const profile = profileRow ? mapRowToFoodBalanceProfile(profileRow) : undefined;
 
   const result = calculateFoodBalanceScore({

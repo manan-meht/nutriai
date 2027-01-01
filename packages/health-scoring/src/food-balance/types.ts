@@ -132,6 +132,10 @@ export interface FoodBalanceMealInput {
    * Pattern's small "repeated exposure" reduction, never the general Food
    * Foundation (which already scores overall processing level). */
   isHealthyAgingPatternConcern?: boolean;
+  /** 0-1: the share of this meal's calories Food Quality counts as
+   * discretionary (discretionaryShareOf). Only read when
+   * FOOD_QUALITY_INTEGRATION is on; never fill it in otherwise. */
+  discretionaryShare?: number;
 }
 
 export interface FoodBalanceWeightEntry {

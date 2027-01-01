@@ -63,6 +63,21 @@ export const HOME_PREPARED_TARGET_SHARE = 0.7;
 
 export const ULTRA_PROCESSED_PENALTY_MULTIPLIER = 1.5;
 
+/** How Food Quality (@nutriai/dashboard-core's food-quality) feeds this
+ * score. Off: it doesn't, and nothing is read for it.
+ *
+ * `replace_processing` would let a meal's discretionary share stand in for
+ * its ultra-processed yes/no inside minimallyProcessedFoodBalance, at the
+ * same weight and multiplier. It replaces that signal and adds no component
+ * of its own, so one biscuit can't cost points twice. Turning it on changes
+ * people's scores: see docs/FOOD_BALANCE_FOOD_QUALITY_PROPOSAL.md first, and
+ * raise FOOD_BALANCE_SCORING_VERSION with it. */
+export type FoodQualityIntegration = "off" | "replace_processing";
+export const FOOD_QUALITY_INTEGRATION = "off" as FoodQualityIntegration;
+/** Below this share of a meal's calories classified, its discretionary share
+ * isn't used and the meal is scored as it is today. */
+export const MIN_CLASSIFIED_SHARE_FOR_SCORE = 0.8;
+
 export const FRUIT_VEGETABLE_TARGETS = {
   combinedDailyServings: 5,
   vegetableDailyServings: 3,

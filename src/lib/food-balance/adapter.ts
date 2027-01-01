@@ -89,7 +89,7 @@ function foodGroupsFrom(classified: ClassifiedMeal): DiversityFoodGroup[] {
  * adults and gym products — see MealLogLike above. */
 export function mapMealLogToFoodBalanceInput(
   meal: MealLogLike,
-  options: { isDeleted?: boolean; isDuplicate?: boolean } = {}
+  options: { isDeleted?: boolean; isDuplicate?: boolean; discretionaryShare?: number } = {}
 ): FoodBalanceMealInput {
   const classified = applyHumanCorrection(
     classifyMeal({ id: meal.id, loggedAt: meal.loggedAt, mealType: meal.mealType, foods: meal.foods, aiSummary: meal.aiSummary }),
@@ -121,6 +121,7 @@ export function mapMealLogToFoodBalanceInput(
     preparationConfidence: 0.6,
     wholeFoods: meal.foods.map((f) => f.name?.toLowerCase().trim()).filter(Boolean),
     foodGroups: foodGroupsFrom(classified),
+    ...(options.discretionaryShare == null ? {} : { discretionaryShare: options.discretionaryShare }),
   };
 }
 
