@@ -157,6 +157,16 @@ describe("the update configuration is coherent", () => {
     }
   });
 
+  it("builds iOS on the image for this Expo SDK, never the latest Xcode", () => {
+    // An app built with Xcode 27 quits at launch unless it uses the UIKit
+    // scene life cycle, which Expo supports only from SDK 57. The build
+    // itself succeeds, so nothing else would catch it before a phone does.
+    const sdk = String(mobilePkg.dependencies.expo).match(/\d+/)?.[0];
+    for (const profile of Object.values(easJson.build) as { ios?: { image?: string } }[]) {
+      expect(profile.ios?.image).toBe(`sdk-${sdk}`);
+    }
+  });
+
   it("names the channel and environment explicitly in the release scripts", () => {
     // `eas update --auto` takes the channel from the current git branch,
     // which makes publishing to production an accident waiting for someone
