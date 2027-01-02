@@ -1,6 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { ActivityLevel, MetabolicEquationSex, NutritionGoal } from "@nutriai/health-scoring";
+import {
+  mapDerivedToLegacyActivityLevel,
+  type ActivityLevel,
+  type DerivedActivityLevel,
+  type MetabolicEquationSex,
+  type NutritionGoal,
+} from "@nutriai/health-scoring";
 
 import {
   authorizeGuidanceActivation,
@@ -395,8 +401,11 @@ export async function buildSetupPrefill(
     metabolicEquationSex: (data.metabolic_equation_sex as MetabolicEquationSex | null) ?? null,
     // derived_activity_level is the behavioural-questions answer and is
     // preferred over the legacy subjective dropdown (see
-    // derive-activity-level.ts) when a contact has both.
-    activityLevel: (data.activity_level as ActivityLevel | null) ?? null,
+    // derive-activity-level.ts) when a contact has both. Newer profiles
+    // only ever have this one, so without it the question shows up blank.
+    activityLevel: data.derived_activity_level
+      ? mapDerivedToLegacyActivityLevel(data.derived_activity_level as DerivedActivityLevel)
+      : ((data.activity_level as ActivityLevel | null) ?? null),
     goals,
     timezone: data.timezone ?? "Asia/Kolkata",
     // Screening answers are never prefilled. Pregnancy and eating-disorder

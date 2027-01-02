@@ -458,6 +458,39 @@ describe("the setup flow asks only for what is missing", () => {
     });
   });
 
+  // Nobody answers the legacy activity_level question any more: profiles ask
+  // about daily movement and weekly exercise, stored as
+  // derived_activity_level. Reading only the old column left Activity blank,
+  // and a level picked by hand gave one client a target about 440 kcal a day
+  // higher than their own answers would have.
+  const withActivity = (activity: Record<string, unknown>) => {
+    const rows = freshRows();
+    Object.assign(rows.adults_contacts[0], activity);
+    return makeDb(rows);
+  };
+
+  it("prefills activity from the movement answers when the legacy answer is empty", async () => {
+    const db = withActivity({ activity_level: null, derived_activity_level: "lightly_active" });
+    expect(await buildSetupPrefill(db, MOTHER)).toMatchObject({ activityLevel: "lightly_active" });
+  });
+
+  it("prefers the movement answers over the legacy answer when a contact has both", async () => {
+    const db = withActivity({ activity_level: "very_active", derived_activity_level: "moderately_active" });
+    expect(await buildSetupPrefill(db, MOTHER)).toMatchObject({ activityLevel: "moderately_active" });
+  });
+
+  it("prefills 'not active' as the form's own 'Mostly sitting' option", async () => {
+    // The two vocabularies differ only here. "not_active" is not an option
+    // in the form, so passing it through would show the question as blank.
+    const db = withActivity({ activity_level: null, derived_activity_level: "not_active" });
+    expect(await buildSetupPrefill(db, MOTHER)).toMatchObject({ activityLevel: "mostly_sitting" });
+  });
+
+  it("leaves activity blank when neither question was answered", async () => {
+    const db = withActivity({ activity_level: null, derived_activity_level: null });
+    expect(await buildSetupPrefill(db, MOTHER)).toMatchObject({ activityLevel: null });
+  });
+
   it("never prefills a screening answer", async () => {
     // Pregnancy and eating-disorder history are not facts to carry
     // forward from whatever an account holder once typed into a contact
@@ -669,6 +702,12 @@ describe("coach clients", () => {
       kind: "not_found",
     });
     expect(rows.nutrition_guidance).toHaveLength(0);
+  });
+
+  it("prefills a client's activity from their movement answers", async () => {
+    const rows = withRavi();
+    Object.assign(rows.gym_clients[0], { activity_level: null, derived_activity_level: "very_active" });
+    expect(await buildSetupPrefill(makeDb(rows), CLIENT, "gym")).toMatchObject({ activityLevel: "very_active" });
   });
 
   it("prefills from the client's own profile", async () => {
